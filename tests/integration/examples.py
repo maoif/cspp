@@ -656,7 +656,7 @@ def core():
         'parser/json': ['--file=tests/data/json5-example.json5'],
         'parser/toml': ['--file=tests/data/pyproj.toml'],
         'parser/scheme': ['--file=examples/data/sample.scm'],
-        'parser/elf': ['--file=.chezscheme-install/bin/scheme'],
+        'parser/elf': ['--file=tests/data/elf-review/group-valid.elf'],
         'navigator/traversal': [], 'transducer/pipeline': [], 'iter/operations': [],
         'match/patterns': [], 'for/iteration': [],
         'glob/files': ['--limit=2'], 'containers/treeset': [],
