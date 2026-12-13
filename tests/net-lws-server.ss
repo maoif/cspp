@@ -3,6 +3,7 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 
 (mat net-lws-server-source-primary-failure
      ;; Error case: a length failure must survive a second exception from source cleanup.
@@ -284,50 +285,51 @@
 
 (mat net-lws-server-live-http2-concurrent-streams
      (mat-requires (openssl websockets)
-       (let* ([port (reserve-loopback-port)]
-              [server-tls (make-test-http-verified-server-context)]
-              [client-tls (make-test-http-verified-client-context)]
-              [server (http-listen "127.0.0.1" port server-tls)]
-              [client (http-open client-tls)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (http-client-version-set! client 'h2)
-             (http-set-timeout! client 3000)
-             (let ([operations
-                    (map (lambda (path)
-                           (http-send/nonblocking client
-                             (make-http-request 'get (format "https://127.0.0.1:~a/~a" port path)) #f))
-                         '("first" "second"))])
-               (let loop ([connections '()] [remaining 2500])
-                 (for-each (lambda (operation)
-                             (if (eq? (net-operation-state operation) 'pending)
-                                 (net-operation-step! operation)
-                                 (net-operation-wait operation)))
-                           operations)
-                 (let* ([next (http-accept/nonblocking server)]
-                        [connections (if next (cons next connections) connections)])
-                   (cond
-                    [(fx= (length connections) 2)
-                     (for-each
-                      (lambda (connection)
-                        (http-read-request connection)
-                        (http-write-response connection
-                          (make-http-response 200 "OK" '() "concurrent" '() 'h2)))
-                      connections)
-                     (for-all (lambda (response)
-                                (and (eq? (http-response-version response) 'h2)
-                                     (equal? (http-response-body response)
-                                             (string->utf8 "concurrent"))))
-                              (map net-operation-wait operations))]
-                    [(fxzero? remaining) #f]
-                    [else (milisleep 1)
-                          (loop connections (fx1- remaining))])))))
-           (lambda ()
-             (http-close client)
-             (http-server-close server)
-             (close-tls-context client-tls)
-             (close-tls-context server-tls))))))
+       (mat-with-fixtures ([files (tls-san-test-files)])
+         (let* ([port (reserve-loopback-port)]
+                [server-tls (make-test-http-verified-server-context files)]
+                [client-tls (make-test-http-verified-client-context (car files))]
+                [server (http-listen "127.0.0.1" port server-tls)]
+                [client (http-open client-tls)])
+           (dynamic-wind
+             void
+             (lambda ()
+               (http-client-version-set! client 'h2)
+               (http-set-timeout! client 3000)
+               (let ([operations
+                      (map (lambda (path)
+                             (http-send/nonblocking client
+                               (make-http-request 'get (format "https://127.0.0.1:~a/~a" port path)) #f))
+                           '("first" "second"))])
+                 (let loop ([connections '()] [remaining 2500])
+                   (for-each (lambda (operation)
+                               (if (eq? (net-operation-state operation) 'pending)
+                                   (net-operation-step! operation)
+                                   (net-operation-wait operation)))
+                             operations)
+                   (let* ([next (http-accept/nonblocking server)]
+                          [connections (if next (cons next connections) connections)])
+                     (cond
+                      [(fx= (length connections) 2)
+                       (for-each
+                        (lambda (connection)
+                          (http-read-request connection)
+                          (http-write-response connection
+                            (make-http-response 200 "OK" '() "concurrent" '() 'h2)))
+                        connections)
+                       (for-all (lambda (response)
+                                  (and (eq? (http-response-version response) 'h2)
+                                       (equal? (http-response-body response)
+                                               (string->utf8 "concurrent"))))
+                                (map net-operation-wait operations))]
+                      [(fxzero? remaining) #f]
+                      [else (milisleep 1)
+                            (loop connections (fx1- remaining))])))))
+             (lambda ()
+               (http-close client)
+               (http-server-close server)
+               (close-tls-context client-tls)
+               (close-tls-context server-tls)))))))
 
 (mat net-lws-server-live-request-body-backpressure
      (mat-requires (websockets)

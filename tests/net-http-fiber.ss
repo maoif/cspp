@@ -5,6 +5,7 @@
         (cspp net operation))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 (load "net-lws-fixture.ss")
 
 (mat net-operation-fiber-event-completes
@@ -192,13 +193,13 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         16
-        (lambda (port command)
+        (lambda (port command certificate)
           (let* ([tls (make-tls-context 'client)]
-                 [http1 (http-open tls)] [http2 (http-open tls)] [high-water #f])
+                 [http1 (http-open tls)] [http2 (http-open tls)])
             (dynamic-wind
               void
               (lambda ()
-                (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                (tls-context-load-ca-file! tls certificate)
                 (tls-context-set-verify! tls #t)
                 (http-client-version-set! http1 'http/1.1)
                 (http-client-version-set! http2 'h2)
@@ -214,23 +215,26 @@
                           (lambda (index)
                             (spawn-fiber
                              (lambda ()
-                               (channel-put! results
-                                 (guard (condition [else #f])
-                                   (let ([response
-                                          (http-get (if (even? index) http1 http2)
-                                            (format "https://127.0.0.1:~a/" port))])
-                                     (and (= 200 (http-response-status response))
-                                          (eq? (if (even? index) 'h1 'h2)
-                                               (http-response-version response))
-                                          (equal? (make-bytevector 10 120)
-                                                  (http-response-body response)))))))))
+                               (let ([response (http-get (if (even? index) http1 http2)
+                                                 (format "https://127.0.0.1:~a/" port))]
+                                     [version (if (even? index) 'h1 'h2)])
+                                 (unless (and (= 200 (http-response-status response))
+                                              (eq? version (http-response-version response))
+                                              (equal? (make-bytevector 10 120)
+                                                      (http-response-body response)))
+                                   (error 'net-operation-fiber-live-mixed-stress
+                                     "unexpected response" round index (http-response-status response)
+                                     (http-response-version response) (http-response-body response)))
+                                 (channel-put! results #t)))))
                           (iota 8))
                          (for-all (lambda (_) (channel-get results)) (iota 8)))))
                     (let ([metrics (net-operation-event-pool-metrics)])
-                      (unless high-water (set! high-water (vector-ref metrics 2)))
-                      (and (fxzero? (vector-ref metrics 0))
-                           (fxzero? (vector-ref metrics 1))
-                           (fx<= (vector-ref metrics 2) 8)))))
+                      (unless (and (fxzero? (vector-ref metrics 0))
+                                   (fxzero? (vector-ref metrics 1))
+                                   (fx<= (vector-ref metrics 2) 8))
+                        (error 'net-operation-fiber-live-mixed-stress
+                          "unexpected waiter pool usage" round metrics))
+                      #t)))
                  (iota 8)))
               (lambda () (http-close http1) (http-close http2) (close-tls-context tls))))))))
 

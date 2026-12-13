@@ -15,6 +15,7 @@ ${CC:-cc} ${CPPFLAGS:-} ${LWS_CFLAGS:-} -pthread -Wall -Wextra -O2 \
   -ffunction-sections -fdata-sections -I "$CHEZ_INCLUDE_DIR" \
   tests/lws-log-init.c src/cspp/c/net/lws_loader.c src/cspp/c/net/lws_http.c \
   src/cspp/c/net/websocket.c $tls_source src/cspp/c/optional_library.c \
+  src/cspp/c/system_environment.c \
   -Wl,--gc-sections -Wl,--wrap=lws_set_log_level -Wl,--wrap=lws_create_context \
   ${LDFLAGS:-} ${LWS_LIBS:-} -o "$task_directory/log-init"
 for ordering in http-first websocket-first concurrent; do

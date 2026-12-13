@@ -3,6 +3,8 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
+(load "net-tls-fixture.ss")
 
 (define websocket-test-monotonic-ms
   (lambda ()
@@ -28,22 +30,6 @@
                      fragment))])
       (thunk)
       #f)))
-
-(define start-stalled-websocket-handshake-server
-  (lambda (delay-ms)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (milisleep delay-ms)
-                     (close-socket client)
-                     (close-socket listener)))))))))
 
 (define start-websocket-send-with-pending
   (lambda (conn payload)
@@ -232,19 +218,11 @@
            (lambda ()
              (websocket-server-close server)))))
      (mat-requires (websockets)
-       (let-values ([(listener port th)
-                     (start-stalled-websocket-handshake-server 150)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (websocket-net-error-message?
-              "websocket connect timed out"
-              (lambda ()
-                (websocket-connect (format "ws://127.0.0.1:~a/stall" port) 50))))
-           (lambda ()
-             (thread-join th)
-             (guard (c [else #f])
-               (close-socket listener))))))
+       (mat-with-fixtures ([port (stalled-test-socket-server 150)])
+         (websocket-net-error-message?
+          "websocket connect timed out"
+          (lambda ()
+            (websocket-connect (format "ws://127.0.0.1:~a/stall" port) 50)))))
      (mat-requires (websockets)
        (let* ([port (reserve-loopback-port)]
               [server (websocket-listen "127.0.0.1" port)]
@@ -687,8 +665,7 @@
 
 (mat net-websocket-wss
      (mat-requires (openssl websockets)
-       (begin
-         (write-test-san-cert-files)
+       (mat-with-fixtures ([files (tls-san-test-files)])
          (let* ([server-context (make-tls-context 'server)]
                 [client-context (make-tls-context 'client)]
                 [port (reserve-loopback-port)]
@@ -699,12 +676,8 @@
                 [accepted #f])
            (dynamic-wind
              (lambda ()
-               (tls-context-load-cert! server-context
-                                       "/tmp/cspp-net-test-san-cert.pem")
-               (tls-context-load-private-key! server-context
-                                              "/tmp/cspp-net-test-san-key.pem")
-               (tls-context-load-ca-file! client-context
-                                          "/tmp/cspp-net-test-san-cert.pem")
+               (load-tls-test-key-pair! server-context files)
+               (tls-context-load-ca-file! client-context (car files))
                (set! server-options
                      (make-websocket-options server-context '("cspp-wss")
                                              65536 #f 500))

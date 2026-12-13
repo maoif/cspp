@@ -6,6 +6,7 @@
         (cspp net private http))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 
 ;; TLS fixture coverage is opt-in because LWS builds differ in client trust/SNI behavior.
 (define run-live-h2-tls-tests?
@@ -232,12 +233,12 @@
            #t
            (call-with-h2-tls-fixture
             4
-            (lambda (port command)
+            (lambda (port command certificate)
               (let ([tls (make-tls-context 'client)] [client #f])
                 (dynamic-wind
                   void
                   (lambda ()
-                    (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                    (tls-context-load-ca-file! tls certificate)
                     (tls-context-set-verify! tls #t)
                     (set! client (make-lws-http2-client 64 65536 64
                                                           (tls-context-native-handle tls)
@@ -256,12 +257,12 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         4
-        (lambda (port command)
+        (lambda (port command certificate)
           (let ([tls (make-tls-context 'client)] [client #f])
             (dynamic-wind
               void
               (lambda ()
-                (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                (tls-context-load-ca-file! tls certificate)
                 (tls-context-set-verify! tls #t)
                 (set! client (http-open tls))
                 (http-client-version-set! client 'http/1.1)
@@ -276,7 +277,7 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         4
-        (lambda (port command)
+        (lambda (port command certificate)
           (let ([tls (make-tls-context 'client)] [client #f])
             (dynamic-wind
               void

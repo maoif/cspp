@@ -46,7 +46,7 @@ COVERAGE_ENABLED := $(if $(filter coverage,$(BUILD_VARIANT)),1,)
 include test-files.mk
 
 NET_TEST_SUPPORT := net-common.ss net-ftp-common.ss net-ftp-server-process.ss net-ssh-common.ss \
-                    net-lws-fixture.ss
+                    net-lws-fixture.ss net-socket-fixture.ss net-tls-fixture.ss
 
 OBJS_TEST := $(SRCS_TEST:.ss=.so)
 TEST_FILE_GOALS :=
@@ -76,15 +76,6 @@ export MAT_FIXTURE_WEBSOCKETS_CFLAGS := $(RESOLVED_WEBSOCKETS_CFLAGS)
 export MAT_FIXTURE_WEBSOCKETS_LIBS := $(RESOLVED_WEBSOCKETS_LIBS)
 export MAT_FIXTURE_OPENSSL_CFLAGS := $(RESOLVED_OPENSSL_CFLAGS)
 export MAT_FIXTURE_OPENSSL_LIBS := $(RESOLVED_OPENSSL_LIBS)
-
-ifeq ($(WEBSOCKETS_ENABLED),1)
-.SECONDARY: lws-http2-fixture
-lws-http2-fixture: ../src/cspp/c/net/lws_http2_fixture.c
-	$(CC) $(CPPFLAGS) $(RESOLVED_WEBSOCKETS_CFLAGS) -Wall -Wextra -O2 \
-	  $< -o $@ $(LDFLAGS) $(RESOLVED_WEBSOCKETS_LIBS) -ldl
-
-net-lws-http2.so net-http-fiber.so net-http-stress.so: lws-http2-fixture
-endif
 
 mat.so: mat.sls $(TEST_COMPILER_SCRIPTS) | prepare-cspp
 	@stdout=$@.build.stdout; stderr=$@.build.stderr; \

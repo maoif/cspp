@@ -10,6 +10,7 @@
         (cspp net private lws-ffi))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
 
 (define lws-http-available?
   (let ([status (lws-status)])
@@ -55,40 +56,36 @@
             (loop (cdr rest) (+ offset (bytevector-length bytes))))))
       result)))
 
-(define start-http1-fixture
-  (lambda (handler)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (socket-set-blocking! listener #f)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values port
-                (fork-thread
-                 (lambda ()
-                   (dynamic-wind
-                     void
-                     (lambda ()
-                       (let-values ([(client peer) (accept-http-fixture listener)])
-                         (dynamic-wind
-                           void
-                           (lambda () (call-with-socket-ports client handler))
-                           (lambda () (close-socket client)))))
-                     (lambda () (close-socket listener))))))))))
+(define-mat-fixture http1-fixture clause
+  (lambda (fixture handler)
+    (start-test-socket-server fixture 1
+      (lambda (client peer) (call-with-socket-ports client handler)))))
 
-(define accept-http-fixture
-  (lambda (listener)
-    (let loop ([remaining 2000])
-      (call-with-values
-        (lambda () (socket-accept/nonblocking listener))
-        (case-lambda
-          [(client peer)
-           (socket-set-blocking! client #t)
-           (values client peer)]
-          [(pending)
-           (when (fxzero? remaining) (errorf 'accept-http-fixture "accept deadline expired"))
-           (milisleep 1)
-           (loop (fx1- remaining))])))))
+(mat net-http-fixture-early-exit
+  ;; Error case: an incomplete request must be unblocked before joining the worker.
+  (let ([client (open-socket 'inet 'stream)]
+        [lock (make-mutex)]
+        [ready (make-condition)]
+        [reading? #f])
+    (dynamic-wind
+      void
+      (lambda ()
+        (mat-with-fixtures ([port (http1-fixture
+                                    (lambda (input output)
+                                      (with-mutex lock
+                                        (set! reading? #t)
+                                        (condition-signal ready))
+                                      (eof-object? (get-u8 input))))])
+          (begin
+            (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
+            (with-mutex lock
+              (let wait ()
+                (unless reading?
+                  (unless (condition-wait ready lock (make-time 'time-duration 0 5))
+                    (error 'net-http-fixture-early-exit "server did not accept the client"))
+                  (wait))))
+            #t)))
+      (lambda () (close-socket client)))))
 
 (define http-condition-message-contains?
   (lambda (fragment thunk)
@@ -103,9 +100,8 @@
 
 (define call-with-http1-response
   (lambda (wire procedure)
-    (let-values ([(port thread)
-                  (start-http1-fixture
-                   (lambda (input output)
+    (mat-with-fixtures ([port (http1-fixture
+                         (lambda (input output)
                      (read-http-request-head input)
                      (put-bytevector output (string->utf8 wire))
                      (flush-output-port output)))])
@@ -115,7 +111,7 @@
           (lambda ()
             (http-set-timeout! client 1500)
             (procedure client (format "http://127.0.0.1:~a/live" port)))
-          (lambda () (http-close client) (thread-join thread)))))))
+          (lambda () (http-close client)))))))
 
 (mat net-http-live-eof-delimited
      (mat-requires (websockets)
@@ -154,9 +150,8 @@
      ;; Error case: a full event pool must fail a real body callback without losing bytes silently.
      (mat-requires (websockets)
        (let ([phase (box 0)] [context (lws-context-open 2 65536)])
-         (let-values ([(port worker)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([port (http1-fixture
+                              (lambda (input output)
                           (read-http-request-head input)
                           (put-bytevector output
                            (string->utf8 "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n"))
@@ -170,31 +165,31 @@
                             (let wait ([remaining 3000])
                               (when (and (= 1 (unbox phase)) (positive? remaining))
                                 (milisleep 1) (wait (fx1- remaining)))))))])
-           (define await-metric
-             (lambda (index predicate)
-               (let loop ([remaining 100])
-                 (cond
-                  [(predicate (vector-ref (lws-context-pool-metrics context) index)) #t]
-                  [(zero? remaining) #f]
-                  [else (lws-context-service context 10) (loop (fx1- remaining))]))))
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (lws-client-start context 1 1 1 "127.0.0.1" port #f
-                                      "GET" "127.0.0.1" "/")
-                    (await-metric 1 (lambda (count) (= count 2)))
-                    (begin (set-box! phase 1) #t)
-                    (await-metric 4 positive?)
-                    (let drain ([failed? #f])
-                      (let ([event (lws-context-next-event context)])
-                        (if event
-                            (and (not (eq? 'complete (vector-ref event 0)))
-                                 (drain (or failed? (eq? 'failed (vector-ref event 0)))))
-                            failed?)))))
-             (lambda ()
-               (set-box! phase 2)
-               (lws-context-close context)
-               (thread-join worker)))))))
+           (let ()
+             (define await-metric
+               (lambda (index predicate)
+                 (let loop ([remaining 100])
+                   (cond
+                    [(predicate (vector-ref (lws-context-pool-metrics context) index)) #t]
+                    [(zero? remaining) #f]
+                    [else (lws-context-service context 10) (loop (fx1- remaining))]))))
+             (dynamic-wind
+               void
+               (lambda ()
+                 (and (lws-client-start context 1 1 1 "127.0.0.1" port #f
+                                        "GET" "127.0.0.1" "/")
+                      (await-metric 1 (lambda (count) (= count 2)))
+                      (begin (set-box! phase 1) #t)
+                      (await-metric 4 positive?)
+                      (let drain ([failed? #f])
+                        (let ([event (lws-context-next-event context)])
+                          (if event
+                              (and (not (eq? 'complete (vector-ref event 0)))
+                                   (drain (or failed? (eq? 'failed (vector-ref event 0)))))
+                              failed?)))))
+               (lambda ()
+                 (set-box! phase 2)
+                 (lws-context-close context))))))))
 
 (mat net-http-live-truncated-body
      ;; Error case: EOF before Content-Length must not produce a successful response.
@@ -235,9 +230,8 @@
      ;; Error case: producer failure closes its source once and survives a failing closer.
      (mat-requires (websockets)
        (let ([closed 0] [failure (condition (make-message-condition "producer failed"))])
-         (let-values ([(port thread)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([port (http1-fixture
+                              (lambda (input output)
                           (read-http-request-head input)
                           (get-bytevector-all input)))])
            (let ([client (http-open)])
@@ -254,7 +248,7 @@
                                   (errorf 'closer "secondary failure")))))
                         #f)
                       (= closed 1)))
-               (lambda () (http-close client) (thread-join thread))))))))
+               (lambda () (http-close client))))))))
 
 (mat net-http-live-cancel-finalizers
      ;; Error case: cancellation before body production still closes the source and sink once.
@@ -276,20 +270,19 @@
                     (= closed 1) (= finished 1))))
            (lambda () (http-close client))))))
 
+(define-mat-fixture http-download-directory clause mat-fixture-directory)
+
 (mat net-http-live-download
      (mat-requires (websockets)
-       (call-with-http1-response
-        "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ndownload"
-        (lambda (client uri)
-          (let ([path (format "/tmp/cspp-http-download-~a" (get-process-id))])
-            (dynamic-wind
-              void
-              (lambda ()
-                (let ([response (http-download client uri path)])
-                  (and (= 200 (http-response-status response))
-                       (not (http-response-body response))
-                       (equal? (string->utf8 "download") (read-u8vec path)))))
-              (lambda () (when (file-exists? path) (delete-file path)))))))))
+       (mat-with-fixtures ([directory (http-download-directory)])
+         (call-with-http1-response
+          "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ndownload"
+          (lambda (client uri)
+            (let* ([path (path-build directory "download")]
+                   [response (http-download client uri path)])
+              (and (= 200 (http-response-status response))
+                   (not (http-response-body response))
+                   (equal? (string->utf8 "download") (read-u8vec path)))))))))
 
 (mat net-http-live-header-readiness
      (mat-requires (websockets)
@@ -315,72 +308,61 @@
      ;; Cross-origin redirects must strip credentials and stream only the final response body.
      (mat-requires (websockets)
        (let ([received #f] [chunks '()] [finished 0])
-         (let-values ([(target-port target-thread)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([target-port (http1-fixture
+                              (lambda (input output)
                           (let-values ([(line headers) (read-http-request-head input)])
                             (set! received headers))
                           (put-bytevector output
                             (string->utf8 "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfinal"))
                           (flush-output-port output)))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (call-with-http1-response
-                (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/final\r\nContent-Length: 4\r\nConnection: close\r\n\r\nskip"
-                        target-port)
-                (lambda (client uri)
-                  (http-client-auth-set! client 'bearer "private-token")
-                  (http-set-header! client "Cookie" "secret=1")
-                  (let ([response
-                         (net-operation-wait
-                          (http-send/nonblocking client
-                            (make-http-request 'get uri '(("Authorization" . "Basic private")))
-                            (make-http-body-sink
-                             (lambda (bytes start count)
-                               (set! chunks (cons (bytevector-copy bytes) chunks)))
-                             (lambda () (set! finished (fx1+ finished))))))])
-                    (and (= 200 (http-response-status response))
-                         (= finished 1)
-                         (equal? (string->utf8 "final")
-                                 (concatenate-bytevectors (reverse chunks)))
-                         (not (fixture-header-ref received "Authorization" #f))
-                         (not (fixture-header-ref received "Cookie" #f)))))))
-             (lambda () (thread-join target-thread)))))))
+           (call-with-http1-response
+            (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/final\r\nContent-Length: 4\r\nConnection: close\r\n\r\nskip"
+                    target-port)
+            (lambda (client uri)
+              (http-client-auth-set! client 'bearer "private-token")
+              (http-set-header! client "Cookie" "secret=1")
+              (let ([response
+                     (net-operation-wait
+                      (http-send/nonblocking client
+                        (make-http-request 'get uri '(("Authorization" . "Basic private")))
+                        (make-http-body-sink
+                         (lambda (bytes start count)
+                           (set! chunks (cons (bytevector-copy bytes) chunks)))
+                         (lambda () (set! finished (fx1+ finished))))))])
+                (and (= 200 (http-response-status response))
+                     (= finished 1)
+                     (equal? (string->utf8 "final")
+                             (concatenate-bytevectors (reverse chunks)))
+                     (not (fixture-header-ref received "Authorization" #f))
+                     (not (fixture-header-ref received "Cookie" #f))))))))))
 
 (mat net-http-live-redirect-deadline
      ;; Error case: a redirect must retain the original deadline rather than start a new one.
      (mat-requires (websockets)
-       (let-values ([(target-port target-thread)
-                     (start-http1-fixture
-                      (lambda (input output)
+       (mat-with-fixtures ([target-port (http1-fixture
+                            (lambda (input output)
                         (read-http-request-head input)
                         (milisleep 250)))])
-         (dynamic-wind
-           void
-           (lambda ()
-             (call-with-http1-response
-              (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/slow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                      target-port)
-              (lambda (client uri)
-                (http-set-timeout! client 150)
-                (let ([operation (http-send/nonblocking client (make-http-request 'get uri))])
-                  (net-operation-step! operation)
-                  (let ([deadline (net-operation-deadline-ms operation)])
-                    (guard (condition
-                            [else (and (net-error? condition)
-                                       (eq? 'timeout (net-error-kind condition)))])
-                      (net-operation-wait operation)
-                      #f))))))
-           (lambda () (thread-join target-thread))))))
+         (call-with-http1-response
+          (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/slow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                  target-port)
+          (lambda (client uri)
+            (http-set-timeout! client 150)
+            (let ([operation (http-send/nonblocking client (make-http-request 'get uri))])
+              (net-operation-step! operation)
+              (let ([deadline (net-operation-deadline-ms operation)])
+                (guard (condition
+                        [else (and (net-error? condition)
+                                   (eq? 'timeout (net-error-kind condition)))])
+                  (net-operation-wait operation)
+                  #f))))))))
 
 (mat net-http-live-proxy-transition
      ;; An active direct request keeps its transport when later requests switch to a proxy.
      (mat-requires (websockets)
        (let ([proxy-line #f])
-         (let-values ([(proxy-port proxy-thread)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([proxy-port (http1-fixture
+                              (lambda (input output)
                           (let-values ([(line headers) (read-http-request-head input)])
                             (set! proxy-line line))
                           (put-bytevector output
@@ -390,21 +372,17 @@
                           (put-bytevector output
                             (string->utf8 "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nproxy"))
                           (flush-output-port output)))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (call-with-http1-response
-                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\ndirect"
-                (lambda (client uri)
-                  (let ([direct (http-send/nonblocking client (make-http-request 'get uri))])
-                    (http-client-proxy-set! client
-                      (make-http-proxy (format "http://127.0.0.1:~a" proxy-port)))
-                    (let* ([through-proxy (http-get client "http://example.invalid/proxy")]
-                           [original (net-operation-wait direct)])
-                      (and (equal? (string->utf8 "direct") (http-response-body original))
-                           (equal? (string->utf8 "proxy") (http-response-body through-proxy))
-                           (string-contains? proxy-line "CONNECT example.invalid:80")))))))
-             (lambda () (thread-join proxy-thread)))))))
+           (call-with-http1-response
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\ndirect"
+            (lambda (client uri)
+              (let ([direct (http-send/nonblocking client (make-http-request 'get uri))])
+                (http-client-proxy-set! client
+                  (make-http-proxy (format "http://127.0.0.1:~a" proxy-port)))
+                (let* ([through-proxy (http-get client "http://example.invalid/proxy")]
+                       [original (net-operation-wait direct)])
+                  (and (equal? (string->utf8 "direct") (http-response-body original))
+                       (equal? (string->utf8 "proxy") (http-response-body through-proxy))
+                       (string-contains? proxy-line "CONNECT example.invalid:80"))))))))))
 
 (mat net-http-live-redirect-limit
      ;; Error case: an endless redirect chain fails explicitly and finishes its sink once.
@@ -516,9 +494,8 @@
 (mat net-http-fixed-response
      (mat-requires (websockets)
        (or (not run-live-http1-tests?) (not lws-http-available?)
-           (let-values ([(port thread)
-                     (start-http1-fixture
-                      (lambda (input output)
+           (mat-with-fixtures ([port (http1-fixture
+                                (lambda (input output)
                         (read-http-request-head input)
                         (put-bytevector output
                          (string->utf8
@@ -536,14 +513,13 @@
                  (and (= (http-response-status response) 200)
                       (eq? (http-response-version response) 'h1)
                       (equal? (utf8->string (http-response-body response)) "hello"))))
-               (lambda () (http-close client) (thread-join thread))))))))
+               (lambda () (http-close client))))))))
 
 (mat net-http-segmented-chunked-response
      (mat-requires (websockets)
        (or (not run-live-http1-tests?) (not lws-http-available?)
-           (let-values ([(port thread)
-                     (start-http1-fixture
-                      (lambda (input output)
+           (mat-with-fixtures ([port (http1-fixture
+                                (lambda (input output)
                         (read-http-request-head input)
                         (for-each
                          (lambda (part)
@@ -560,13 +536,12 @@
                                           (format "http://127.0.0.1:~a/chunked" port))])
                  (and (= (http-response-status response) 200)
                       (equal? (utf8->string (http-response-body response)) "Wikipedia"))))
-               (lambda () (http-close client) (thread-join thread))))))))
+               (lambda () (http-close client))))))))
 
 (mat net-http-complete-response-metadata
      (mat-requires (websockets)
-       (let-values ([(port thread)
-                     (start-http1-fixture
-                      (lambda (input output)
+       (mat-with-fixtures ([port (http1-fixture
+                            (lambda (input output)
                         (read-http-request-head input)
                         (put-bytevector output
                           (string->utf8
@@ -588,15 +563,14 @@
                               (map cdr (filter (lambda (entry)
                                                  (string-ci=? (car entry) "set-cookie"))
                                                headers))))))
-             (lambda () (http-close client) (thread-join thread)))))))
+             (lambda () (http-close client)))))))
 
 (mat net-http-streaming-upload
      (mat-requires (websockets)
        (or (not run-live-http1-tests?) (not lws-http-available?)
            (let ([received #f])
-         (let-values ([(port thread)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([port (http1-fixture
+                              (lambda (input output)
                           (let-values ([(request-line headers)
                                         (read-http-request-head input)])
                             (let ([length (string->number
@@ -618,15 +592,14 @@
                           payload))])
                    (and (= (http-response-status response) 204)
                         (equal? received payload))))
-                 (lambda () (http-close client) (thread-join thread)))))))))
+                 (lambda () (http-close client)))))))))
 
 (mat net-http-response-sink
      (mat-requires (websockets)
        (or (not run-live-http1-tests?) (not lws-http-available?)
            (let ([chunks '()] [finished 0])
-         (let-values ([(port thread)
-                       (start-http1-fixture
-                        (lambda (input output)
+         (mat-with-fixtures ([port (http1-fixture
+                              (lambda (input output)
                           (read-http-request-head input)
                           (put-bytevector output
                            (string->utf8
@@ -650,50 +623,32 @@
                         (= finished 1)
                         (equal? (utf8->string
                                  (concatenate-bytevectors (reverse chunks))) "data"))))
-               (lambda () (http-close client) (thread-join thread)))))))))
+               (lambda () (http-close client)))))))))
 
 (mat net-http-http1-explicit-nonreuse
      (mat-requires (websockets)
        (or (not run-live-http1-tests?) (not lws-http-available?)
-           (let ([listener (open-socket 'inet 'stream)] [accept-count 0])
-             (socket-set-option! listener 'reuse-address #t)
-             (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-             (socket-listen! listener 4)
-             (socket-set-blocking! listener #f)
-             (let* ([port (socket-address-port (socket-local-address listener))]
-                    [thread
-                     (fork-thread
-                      (lambda ()
-                        (let loop ([remaining 2])
-                          (unless (fxzero? remaining)
-                            (let-values ([(socket peer) (accept-http-fixture listener)])
-                              (set! accept-count (fx1+ accept-count))
-                              (let ([input (open-socket-input-port socket)]
-                                    [output (open-socket-output-port socket)])
-                                (dynamic-wind
-                                  void
-                                  (lambda ()
-                                    (read-http-request-head input)
-                                    (put-bytevector
-                                     output
-                                     (string->utf8
-                                      "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
-                                    (flush-output-port output))
-                                  (lambda () (close-port input) (close-port output))))
-                              (close-socket socket))
-                            (loop (fx1- remaining))))
-                        (close-socket listener)))])
-               (let ([client (http-open)]
-                     [uri (format "http://127.0.0.1:~a/nonreuse" port)])
-                 (http-set-timeout! client 1000)
-                 (dynamic-wind
-                   void
-                   (lambda ()
-                     (and (= 204 (http-response-status (http-get client uri)))
-                          (= 204 (http-response-status (http-get client uri)))
-                          (begin (thread-join thread) #t)
-                          (= accept-count 2)))
-                   (lambda () (http-close client)))))))))
+           (let ([accept-count 0])
+             (define (respond socket peer)
+               (set! accept-count (fx1+ accept-count))
+               (call-with-socket-ports socket
+                 (lambda (input output)
+                   (read-http-request-head input)
+                   (put-bytevector output
+                     (string->utf8
+                      "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+                   (flush-output-port output))))
+             (and (mat-with-fixtures ([port (test-socket-server 2 respond)])
+                    (let ([client (http-open)]
+                          [uri (format "http://127.0.0.1:~a/nonreuse" port)])
+                      (dynamic-wind
+                        void
+                        (lambda ()
+                          (http-set-timeout! client 1000)
+                          (and (= 204 (http-response-status (http-get client uri)))
+                               (= 204 (http-response-status (http-get client uri)))))
+                        (lambda () (http-close client)))))
+                  (= accept-count 2))))))
 
 (mat net-http-transport-header-roundtrip
      (let ([headers '(("set-cookie" . "one=1") ("set-cookie" . "two=2") ("x-empty" . ""))])

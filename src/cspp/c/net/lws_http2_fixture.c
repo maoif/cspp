@@ -1,5 +1,4 @@
 #include <libwebsockets.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -8,19 +7,6 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-
-/* Test-only executable: all protocol and TLS work belongs to dynamically loaded LWS. */
-#define LWS_FUNCTIONS(X) \
-  X(lws_create_context) X(lws_context_destroy) X(lws_service) X(lws_cancel_service) \
-  X(lws_callback_on_writable) X(lws_get_network_wsi) X(lws_get_vhost_by_name) \
-  X(lws_get_vhost_listen_port) X(lws_add_http_header_status) \
-  X(lws_add_http_header_by_name) X(lws_add_http_header_by_token) \
-  X(lws_finalize_write_http_header) X(lws_write) X(lws_http_transaction_completed) \
-  X(lws_set_timeout) X(lws_get_peer_write_allowance) X(lws_hdr_total_length) \
-  X(lws_set_log_level)
-#define DECLARE(name) static __typeof__(name) *fn_##name;
-LWS_FUNCTIONS(DECLARE)
-#undef DECLARE
 
 typedef struct fixture_stream {
   struct lws *wsi;
@@ -50,7 +36,7 @@ static void fixture_log(int level, const char *line) {
 }
 
 static unsigned network_id(struct lws *wsi) {
-  struct lws *network = fn_lws_get_network_wsi(wsi);
+  struct lws *network = lws_get_network_wsi(wsi);
   size_t i;
   for (i = 0; i < 64; i++)
     if (networks[i] == network) return network_ids[i];
@@ -93,8 +79,8 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason,
       stream->active = 1;
       requests++;
       if (++active > peak) peak = active;
-      if (!stream->held && fn_lws_hdr_total_length(wsi, WSI_TOKEN_HTTP_CONTENT_LENGTH) == 0)
-        fn_lws_callback_on_writable(wsi);
+      if (!stream->held && lws_hdr_total_length(wsi, WSI_TOKEN_HTTP_CONTENT_LENGTH) == 0)
+        lws_callback_on_writable(wsi);
       return 0;
     case LWS_CALLBACK_HTTP_BODY:
       if (stream == NULL || !stream->active) return -1;
@@ -103,7 +89,7 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason,
       return stream->received > 16777216 ? -1 : 0;
     case LWS_CALLBACK_HTTP_BODY_COMPLETION:
       if (stream != NULL && stream->active && !stream->held)
-        fn_lws_callback_on_writable(wsi);
+        lws_callback_on_writable(wsi);
       return 0;
     case LWS_CALLBACK_HTTP_WRITEABLE: {
       /* Send full-sized H2 DATA frames so tests can detect receive fragmentation. */
@@ -116,31 +102,31 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason,
       if (stream == NULL || !stream->active || stream->held) return 0;
       if (!stream->headers_sent) {
         digits = snprintf(number, sizeof(number), "%zu", stream->length);
-        if (fn_lws_add_http_header_status(wsi, 200, &cursor, end) ||
-            fn_lws_add_http_header_by_token(wsi, WSI_TOKEN_HTTP_CONTENT_LENGTH,
+        if (lws_add_http_header_status(wsi, 200, &cursor, end) ||
+            lws_add_http_header_by_token(wsi, WSI_TOKEN_HTTP_CONTENT_LENGTH,
                                            (unsigned char *)number, digits, &cursor, end))
           return -1;
         digits = snprintf(number, sizeof(number), "%u", stream->connection);
-        if (fn_lws_add_http_header_by_name(wsi, (const unsigned char *)"x-fixture-connection:",
+        if (lws_add_http_header_by_name(wsi, (const unsigned char *)"x-fixture-connection:",
                                          (unsigned char *)number, digits, &cursor, end) ||
-            fn_lws_finalize_write_http_header(wsi, start, &cursor, end))
+            lws_finalize_write_http_header(wsi, start, &cursor, end))
           return -1;
         stream->headers_sent = 1;
-        return fn_lws_callback_on_writable(wsi) < 0 ? -1 : 0;
+        return lws_callback_on_writable(wsi) < 0 ? -1 : 0;
       }
       count = stream->length - stream->sent;
       if (count > 16384) count = 16384;
-      allowance = fn_lws_get_peer_write_allowance(wsi);
+      allowance = lws_get_peer_write_allowance(wsi);
       if (allowance != (size_t)-1 && count > allowance) count = allowance;
       if (count == 0) return 0;
       memset(start, 'x', count);
-      written = fn_lws_write(wsi, start, count,
+      written = lws_write(wsi, start, count,
                             stream->sent + count == stream->length
                                 ? LWS_WRITE_HTTP_FINAL : LWS_WRITE_HTTP);
       if (written < 0 || (size_t)written > count) return -1;
       stream->sent += (size_t)written;
-      if (stream->sent == stream->length) return fn_lws_http_transaction_completed(wsi);
-      return fn_lws_callback_on_writable(wsi) < 0 ? -1 : 0;
+      if (stream->sent == stream->length) return lws_http_transaction_completed(wsi);
+      return lws_callback_on_writable(wsi) < 0 ? -1 : 0;
     }
     case LWS_CALLBACK_HTTP_DROP_PROTOCOL:
     case LWS_CALLBACK_CLOSED_HTTP:
@@ -164,17 +150,17 @@ static void command(const char *line) {
     for (i = 0; i < 64; i++) {
       if (streams[i] != NULL) {
         streams[i]->held = 0;
-        fn_lws_callback_on_writable(streams[i]->wsi);
+        lws_callback_on_writable(streams[i]->wsi);
       }
     }
   } else if (strcmp(line, "close") == 0) {
     for (i = 0; i < 64; i++)
       if (networks[i] != NULL)
-        fn_lws_set_timeout(networks[i], PENDING_TIMEOUT_CLOSE_SEND, LWS_TO_KILL_ASYNC);
+        lws_set_timeout(networks[i], PENDING_TIMEOUT_CLOSE_SEND, LWS_TO_KILL_ASYNC);
   } else if (strcmp(line, "reset") == 0) {
     for (i = 0; i < 64; i++) {
       if (streams[i] != NULL) {
-        fn_lws_set_timeout(streams[i]->wsi, PENDING_TIMEOUT_CLOSE_SEND, LWS_TO_KILL_ASYNC);
+        lws_set_timeout(streams[i]->wsi, PENDING_TIMEOUT_CLOSE_SEND, LWS_TO_KILL_ASYNC);
         break;
       }
     }
@@ -184,7 +170,6 @@ static void command(const char *line) {
 }
 
 int main(int argc, char **argv) {
-  void *library;
   struct lws_context_creation_info info;
   struct lws_context *context;
   struct lws_protocols protocols[] = {
@@ -199,15 +184,7 @@ int main(int argc, char **argv) {
   port = atoi(argv[1]);
   maximum_streams = atoi(argv[2]);
   if (port < 0 || port > 65535 || maximum_streams < 1 || maximum_streams > 64) return 2;
-  library = dlopen("libwebsockets.so.21", RTLD_NOW | RTLD_LOCAL);
-  if (library == NULL) return 3;
-#define LOAD(name) do { \
-  fn_##name = (__typeof__(fn_##name))dlsym(library, #name); \
-  if (fn_##name == NULL) return 3; \
-} while (0);
-  LWS_FUNCTIONS(LOAD)
-#undef LOAD
-  fn_lws_set_log_level(LLL_ERR | LLL_WARN | LLL_NOTICE | LLL_INFO, fixture_log);
+  lws_set_log_level(LLL_ERR | LLL_WARN | LLL_NOTICE | LLL_INFO, fixture_log);
   memset(&info, 0, sizeof(info));
   info.port = port;
   info.iface = "127.0.0.1";
@@ -228,9 +205,9 @@ int main(int argc, char **argv) {
   info.http2_settings[4] = 65535;
   info.http2_settings[5] = 16384;
   info.http2_settings[6] = 65536;
-  context = fn_lws_create_context(&info);
+  context = lws_create_context(&info);
   if (context == NULL) return 4;
-  port = fn_lws_get_vhost_listen_port(fn_lws_get_vhost_by_name(context, "fixture"));
+  port = lws_get_vhost_listen_port(lws_get_vhost_by_name(context, "fixture"));
   printf("(ready %d)\n", port);
   fflush(stdout);
   fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL, 0) | O_NONBLOCK);
@@ -238,8 +215,8 @@ int main(int argc, char **argv) {
   while (running) {
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
     ssize_t count;
-    fn_lws_cancel_service(context);
-    if (fn_lws_service(context, 0) < 0) break;
+    lws_cancel_service(context);
+    if (lws_service(context, 0) < 0) break;
     if (poll(&input, 1, 2) > 0) {
       count = read(STDIN_FILENO, commands + used, sizeof(commands) - used - 1);
       if (count == 0) break;
@@ -261,7 +238,6 @@ int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - started.tv_sec >= 20) break;
   }
-  fn_lws_context_destroy(context);
-  dlclose(library);
+  lws_context_destroy(context);
   return 0;
 }
