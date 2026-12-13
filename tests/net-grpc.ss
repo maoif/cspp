@@ -34,46 +34,57 @@
                  ("NO_PROXY" . "127.0.0.1,localhost"))
                proc)))
 
-(define call-with-grpc-peer
-  (lambda (serve-count register proc)
+(define-mat-fixture grpc-test-peer clause
+  (lambda (fixture serve-count register tls? mutual?)
     (let* ([port (reserve-loopback-port)]
-           [server (grpc-open-channel 'server "127.0.0.1" port)]
-           [client (grpc-open-channel "127.0.0.1" port)]
-           [done? #f])
+           [certificate (and tls? (utf8->string tls-test-san-certificate))]
+           [private-key (and tls? (utf8->string tls-test-san-private-key))]
+           [server
+            (if tls?
+                (grpc-open-channel 'server
+                  (make-grpc-server-credentials
+                    (and mutual? certificate) certificate private-key)
+                  "127.0.0.1" port)
+                (grpc-open-channel 'server "127.0.0.1" port))]
+           [lock (make-mutex)]
+           [stopping? #f])
+      (mat-fixture-cleanup! fixture (lambda () (grpc-close-channel server)))
       (register server)
-      (let ([th (fork-thread
-                 (lambda ()
-                   (if serve-count
-                       (let loop ([n serve-count])
-                         (unless (= n 0)
-                           (grpc-serve server)
-                           (loop (- n 1))))
-                       (let loop ()
-                         (unless done?
-                           (guard (c [else #f])
-                             (grpc-serve server))
-                           (loop))))))])
-        (dynamic-wind
-          void
-          (lambda () (proc server client))
-          (lambda ()
-            (if serve-count
-                (begin
-                  (thread-join th)
-                  (grpc-close-channel client)
-                  (grpc-close-channel server))
-                (begin
-                  (set! done? #t)
-                  (grpc-close-channel client)
-                  (grpc-close-channel server)
-                (thread-join th)))))))))
+      (mat-fixture-worker! fixture
+        (lambda ()
+          (let loop ([remaining serve-count])
+            (when (and (not (with-mutex lock stopping?))
+                       (or (not remaining) (positive? remaining)))
+              (guard (failure [(and (net-error? failure)
+                                    (or (not remaining) (with-mutex lock stopping?)))
+                               (void)])
+                (grpc-serve server))
+              (loop (and remaining (- remaining 1))))))
+        (lambda ()
+          (with-mutex lock (set! stopping? #t))
+          (grpc-stop-serving! server)))
+      (let ([client
+             (if tls?
+                 (grpc-open-channel
+                   (make-grpc-channel-credentials certificate
+                     (and mutual? certificate) (and mutual? private-key))
+                   "localhost" port)
+                 (grpc-open-channel "127.0.0.1" port))])
+        (mat-fixture-cleanup! fixture (lambda () (grpc-close-channel client)))
+        (when tls? (milisleep 1))
+        (cons server client)))))
 
-(define read-test-pem
-  (lambda (path)
-    (call-with-port
-     (open-file-input-port path)
-     (lambda (port)
-       (utf8->string (get-bytevector-all port))))))
+(define call-with-grpc-peer
+  (lambda (serve-count register procedure)
+    (mat-with-fixtures ([peer (grpc-test-peer serve-count register #f #f)])
+      (procedure (car peer) (cdr peer)))))
+
+(mat net-grpc-peer-early-exit
+  ;; Error case: teardown must stop an accept even when the body makes no request.
+  (mat-requires (grpc)
+    (with-grpc-env
+      (lambda ()
+        (call-with-grpc-peer 1 (lambda (server) (void)) (lambda (server client) #t))))))
 
 (define grpc-reflection-descriptor*
   (lambda (response)
@@ -98,41 +109,9 @@
                       (inner-loop))))))))))
 
 (define call-with-grpc-tls-peer*
-  (lambda (mutual? register proc)
-    (write-test-san-cert-files)
-    (let* ([port (reserve-loopback-port)]
-           [certificate (read-test-pem "/tmp/cspp-net-test-san-cert.pem")]
-           [private-key (read-test-pem "/tmp/cspp-net-test-san-key.pem")]
-           [server-credentials
-            (make-grpc-server-credentials
-             (and mutual? certificate) certificate private-key)]
-           [client-credentials
-            (make-grpc-channel-credentials
-             certificate
-             (and mutual? certificate)
-             (and mutual? private-key))]
-           [server (grpc-open-channel 'server server-credentials "127.0.0.1" port)]
-           [client (grpc-open-channel client-credentials "localhost" port)]
-           [done? #f])
-      (register server)
-      (let ([th
-             (fork-thread
-              (lambda ()
-                (let loop ()
-                  (unless done?
-                    (guard (c [else #f])
-                      (grpc-serve server))
-                    (loop)))))])
-        ;; Let the serving thread enter its polling loop before the first TLS call.
-        (milisleep 1)
-        (dynamic-wind
-          void
-          (lambda () (proc server client))
-          (lambda ()
-            (set! done? #t)
-            (grpc-close-channel client)
-            (grpc-close-channel server)
-            (thread-join th)))))))
+  (lambda (mutual? register procedure)
+    (mat-with-fixtures ([peer (grpc-test-peer #f register #t mutual?)])
+      (procedure (car peer) (cdr peer)))))
 
 (define call-with-grpc-tls-peer
   (lambda (register proc)

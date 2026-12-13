@@ -11,6 +11,7 @@
           grpc-capabilities-deadlines? grpc-capabilities-cancellation?
           grpc-capabilities-status-details? grpc-capabilities-reflection?
           grpc-close-channel
+          grpc-stop-serving!
           grpc-cancel-pending!
           grpc-channel?
           grpc-stream?
@@ -779,6 +780,19 @@ The `grpc-close-channel` procedure closes a gRPC client channel or server listen
                     (grpc-channel-handle-set! channel 0)))
                 (grpc-channel-closed?-set! channel #t))
               channel)))
+
+  #|proc:grpc-stop-serving!
+  The `grpc-stop-serving!` procedure stops accepting requests and cancels active RPCs on
+  server `channel`. It returns `channel`. Call it from the thread that owns the server,
+  then wait for all serving threads to exit before calling `grpc-close-channel`.
+  |#
+  (define-who grpc-stop-serving!
+    (lambda (channel)
+      (pcheck ([grpc-channel? channel])
+        (ensure-channel-open who channel)
+        (ensure-role who channel 'server)
+        (ensure-success who (ffi-net-grpc-server-stop-serving (grpc-channel-handle channel)))
+        channel)))
 
   #|proc:grpc-cancel-pending!
 The `grpc-cancel-pending!` procedure cancels all pending operations owned by `channel`.
