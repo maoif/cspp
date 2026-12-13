@@ -8,7 +8,9 @@ api = runpy.run_path(str(ROOT / 'tests/ssh-examples-integration.py'), run_name='
 
 
 def verify_shell():
-    with api['fixture'](shell_command="env 'PS1=CSPP-PROMPT>' /bin/bash --noprofile --norc -i") as (_, env, args):
+    with api['fixture'](
+        shell_command=['env', 'PS1=CSPP-PROMPT>', '/bin/bash', '--noprofile', '--norc', '-i']
+    ) as (_, env, args):
         env['TERM'] = 'xterm-256color'
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
@@ -110,7 +112,7 @@ def verify_bidirectional_backpressure():
                           'sys.stderr.write("input-complete\\n")\n')
         source = root / 'input'
         source.write_bytes(b'y' * (16 * 1024 * 1024))
-        with api['fixture'](shell_command=f'python3 {worker}') as (_, env, args):
+        with api['fixture'](shell_command=[sys.executable, str(worker)]) as (_, env, args):
             with source.open('rb') as input_port, tempfile.TemporaryFile() as output:
                 process = subprocess.Popen(
                     ['./cspp', '--script=examples/net/ssh-open-repl.ss', '--', *args, '--pty=no'],

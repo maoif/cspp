@@ -6,7 +6,7 @@ All host keys, authorized keys and known-hosts files belong to a temporary direc
 
 import sys, os
 sys.path = [path for path in sys.path if path != os.path.dirname(__file__)]
-import contextlib, pathlib, pwd, select, shutil, socket, stat, subprocess, tempfile, time
+import contextlib, pathlib, pwd, select, shlex, shutil, socket, stat, subprocess, tempfile, time
 
 
 def free_port():
@@ -37,12 +37,15 @@ def fixture(log_sessions=False, shell_command=None):
         )
         config = root / "sshd_config"
         config.write_text(
-            f"Port {port}\nListenAddress 127.0.0.1\nHostKey {host}\nPidFile {root}/sshd.pid\nAuthorizedKeysFile {key}.pub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nLogLevel ERROR\n"
+            f"Port {port}\nListenAddress 127.0.0.1\n"
+            f'HostKey "{host}"\nPidFile "{root}/sshd.pid"\nAuthorizedKeysFile "{key}.pub"\n'
+            f"PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\n"
+            f"StrictModes no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nLogLevel ERROR\n"
         )
         if log_sessions:
             config.write_text(config.read_text().replace("LogLevel ERROR", "LogLevel VERBOSE"))
         if shell_command:
-            config.write_text(config.read_text() + f"ForceCommand {shell_command}\n")
+            config.write_text(config.read_text() + f"ForceCommand {shlex.join(shell_command)}\n")
         server = subprocess.Popen(
             [shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-E", str(root / "sshd.log"), "-f", str(config)],
             stderr=subprocess.PIPE,
@@ -365,7 +368,7 @@ elif command.startswith('scp '):
 else:
     os.execv('/bin/sh', ['sh', '-c', command])
 ''')
-        with fixture(shell_command=f'{sys.executable} {peer}') as (root, env, args):
+        with fixture(shell_command=[sys.executable, str(peer)]) as (root, env, args):
             user = pwd.getpwuid(os.getuid()).pw_name
             port = args[1].split('=')[1]
             for direction in ('upload', 'download'):
