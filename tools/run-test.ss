@@ -6,4 +6,5 @@
   (error 'run-test "expected one test object"))
 
 (load "mat.so")
-(load (car arguments))
+(mat-load-test-file (car arguments))
+(exit (if (mat-failed?) 1 0))

@@ -7,4 +7,5 @@
 (coverage-table (apply load-coverage-files (cddr args)))
 (record-run-coverage
   (cadr args)
-  (lambda () (load (car args))))
+  (lambda () (mat-load-test-file (car args))))
+(exit (if (mat-failed?) 1 0))

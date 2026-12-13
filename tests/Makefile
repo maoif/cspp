@@ -69,6 +69,14 @@ HTTP_ERROR_SOAK_OBJS := $(addsuffix .so,$(HTTP_ERROR_SOAK_TESTS))
 
 WEBSOCKETS_ENABLED := $(shell sed -n 's/^\#define CSPP_WITH_WEBSOCKETS //p' \
                                    $(ROOT_DIR)/src/cspp/c/build-config.h)
+export MAT_FIXTURE_CC := $(CC)
+export MAT_FIXTURE_CPPFLAGS := $(CPPFLAGS)
+export MAT_FIXTURE_LDFLAGS := $(LDFLAGS)
+export MAT_FIXTURE_WEBSOCKETS_CFLAGS := $(RESOLVED_WEBSOCKETS_CFLAGS)
+export MAT_FIXTURE_WEBSOCKETS_LIBS := $(RESOLVED_WEBSOCKETS_LIBS)
+export MAT_FIXTURE_OPENSSL_CFLAGS := $(RESOLVED_OPENSSL_CFLAGS)
+export MAT_FIXTURE_OPENSSL_LIBS := $(RESOLVED_OPENSSL_LIBS)
+
 ifeq ($(WEBSOCKETS_ENABLED),1)
 .SECONDARY: lws-http2-fixture
 lws-http2-fixture: ../src/cspp/c/net/lws_http2_fixture.c
@@ -151,7 +159,9 @@ file.so: fswatcher-blocking-process.ss file-copytree-process.ss
 
 fiber.so: fiber-quantum-process.ss fiber-inherited-timer-process.ss
 
-test.so: mat-requires-fixture.ss test-benchmark-close-error-process.ss
+test.so: test-benchmark-close-error-process.ss
+
+mat-fixtures.so: mat-requires-fixture.ss
 
 net-ftp.so: net-ftp-startup-process.ss
 

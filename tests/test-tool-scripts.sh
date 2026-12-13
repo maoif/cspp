@@ -53,6 +53,8 @@ SCHEME
 cd "$fixture"
 cat > support.ss <<'SCHEME'
 (define test-support-loaded? #t)
+(define mat-load-test-file load)
+(define mat-failed? (make-parameter #f))
 SCHEME
 
 cat > 'source "quoted" name.ss' <<'SCHEME'
