@@ -21,7 +21,7 @@ apt=(apt-get -o Acquire::Retries=3)
 "${apt[@]}" -o APT::Update::Error-Mode=any update
 "${apt[@]}" install -y --no-install-recommends \
     build-essential git pkg-config libncurses-dev libx11-dev \
-    patchelf cmake curl ca-certificates python3 \
+    patchelf cmake curl ca-certificates python3 util-linux \
     libssl-dev uuid-dev libxxhash-dev zlib1g-dev libc-ares-dev \
     libcurl4-openssl-dev libgrpc-dev libidn2-dev libssh-dev libwebsockets-dev
 

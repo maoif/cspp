@@ -79,9 +79,10 @@ jobs:
           TARGET_PLATFORM: ${{ matrix.platform }}
           TARGET_IMAGE: ${{ matrix.image }}
           CSPP_CI_CROSS_CHEZ: ${{ matrix.emulation && '1' || '0' }}
+          TEST_JOBS: ${{ vars.TEST_JOBS || '4' }}
         run: |
           docker run --rm --platform "$TARGET_PLATFORM" \
-            -e CSPP_CI_CROSS_CHEZ \
+            -e CSPP_CI_CROSS_CHEZ -e TEST_JOBS \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
             -w "$GITHUB_WORKSPACE" \
             "$TARGET_IMAGE" \
