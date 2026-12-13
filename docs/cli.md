@@ -476,7 +476,7 @@ Focused verification:
 
 ```bash
 cd tests
-make test cli.ss
+make test TEST_FILES=cli.ss
 ```
 
 When running through the Makefile, normal successful tests should not emit

@@ -110,7 +110,7 @@ After building, run all tests or select individual suites:
 
 ```sh
 make test
-make -C tests test vector.ss list.ss
+make -C tests test TEST_FILES='vector.ss list.ss'
 ```
 
 Use `make test-non-net` for all registered non-network suites.

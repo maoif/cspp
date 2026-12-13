@@ -24,5 +24,12 @@ SRCS_TEST := library-imports.ss test.ss mat-fixtures.ss examples.ss benchmarks.s
 SRCS_NON_NET_TEST := $(filter-out net-%.ss,$(SRCS_TEST))
 
 # These workloads are intentionally opt-in because they consume all scheduler
-# worker threads for several seconds. Run one with `make test fiber-stress.ss`.
+# worker threads for several seconds. Run one with `make test TEST_FILES=fiber-stress.ss`.
 STRESS_TESTS := fiber-stress.ss
+
+ifneq ($(filter test test-all,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),)
+INVALID_TEST_FILES := $(filter-out $(SRCS_TEST) $(STRESS_TESTS),$(TEST_FILES))
+ifneq ($(strip $(INVALID_TEST_FILES)),)
+$(error unsupported test file(s): $(INVALID_TEST_FILES))
+endif
+endif

@@ -1,6 +1,5 @@
 # Native dependency resolution is shared by all root build targets.
 PKG_CONFIG ?= pkg-config
-NATIVE_OPTIONS_FILE := $(BUILD_ROOT)/.cspp-native-options.mk
 OPTIONAL_DEPENDENCY_NAMES := CARES CURL GRPC IDN2 LIBSSH WEBSOCKETS ZLIB OPENSSL \
                              UUID XXHASH BLAKE3
 OPTIONAL_DEPENDENCY_LABEL_CARES := c-ares
@@ -52,7 +51,7 @@ $(foreach name,$(OPTIONAL_DEPENDENCY_NAMES),\
   $(eval $(name)_LIBS_SUPPLIED := $(if $(filter undefined,$(origin $(name)_LIBS)),0,1)))
 
 # Cleaning must still work when an explicitly required dependency is unavailable.
-ifeq ($(strip $(filter-out clean,$(MAKECMDGOALS))),)
+ifeq ($(strip $(filter-out clean clean-all,$(MAKECMDGOALS))),)
 ifneq ($(strip $(MAKECMDGOALS)),)
 _SKIP_OPTIONAL_PROBES := 1
 endif
@@ -74,7 +73,7 @@ _OPTIONAL_CONFIG_FILE := $(shell env \
     $(name)_LIBS=$(call build-shell-quote,$($(name)_LIBS)) \
     $(name)_CFLAGS_SUPPLIED=$($(name)_CFLAGS_SUPPLIED) \
     $(name)_LIBS_SUPPLIED=$($(name)_LIBS_SUPPLIED)) \
-  sh $(call build-shell-quote,$(BUILD_ROOT)/tools/probe-optional-libraries.sh))
+  sh tools/probe-optional-libraries.sh)
 ifeq ($(_OPTIONAL_CONFIG_FILE),)
 $(error Optional dependency configuration failed; see diagnostic above)
 endif

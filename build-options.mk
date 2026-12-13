@@ -1,7 +1,6 @@
-# Shared CSPP build-profile resolution for the root and tests Makefiles.
+# CSPP build-profile resolution for the root Makefile.
 
-BUILD_ROOT ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-BUILD_OPTIONS_SIGNATURE_FILE ?= $(BUILD_ROOT)/.cspp-build-options
+BUILD_OPTIONS_SIGNATURE_FILE ?= .cspp-build-options
 
 BUILD_OPTION_NAMES := o d cl i cp0 fc xf xl p xp bp xbp c loadspd dumpspd \
                       loadbpd dumpbpd compile pdhtml gac gic pps psi wpo

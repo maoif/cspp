@@ -108,9 +108,9 @@ By default, `make` is equal to `make release`.
 
 ## Run test code
 
-You can enter `tests/` and run `make test` to run all tests, or pass selected
-test files directly, for example `make test vector.ss list.ss`. Only files in
-the test suite are accepted; support files are rejected.
+Run `make test` from the root or `tests/` to run all suites. Use
+`make test TEST_FILES='vector.ss list.ss'` to select suites. Only registered
+test suites are accepted. Give Make at most one target per invocation.
 
 Each testcase in `mat` form must return either `#t` to indicate success or
 `#f` to indicate failure.

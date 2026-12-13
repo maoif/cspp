@@ -1,7 +1,18 @@
 .ONESHELL:
 .DEFAULT_GOAL := test
-
 ROOT_DIR := ..
+
+include test-fixtures.mk
+include test-files.mk
+
+ifneq ($(TEST_FIXTURES_LOCKED),1)
+# Read the root build settings only after acquiring the fixture lock.
+TEST_GOAL := $(or $(MAKECMDGOALS),test)
+.PHONY: $(TEST_GOAL)
+$(TEST_GOAL):
+	+@$(lock-test-fixtures)
+	$(call run-locked-goal,$@)
+else
 
 ROOT_OPTIONS_FILE := $(ROOT_DIR)/.cspp-build-options
 ifeq ($(wildcard $(ROOT_OPTIONS_FILE)),)
@@ -19,49 +30,20 @@ $(strip $(patsubst $(1)=%,%,$(filter $(1)=%,$(ROOT_OPTIONS))))
 endef
 
 BUILD_VARIANT := $(call root_option,VARIANT)
-BUILD_o := $(call root_option,o)
-BUILD_d := $(call root_option,d)
-BUILD_c := $(call root_option,c)
-BUILD_wpo := $(call root_option,wpo)
-
-.PHONY: prepare-cspp
-
-prepare-cspp:
-	@$(MAKE) --no-print-directory -C $(ROOT_DIR) cspp \
-		NATIVE_OPTIONS_REPLAY='$(abspath $(ROOT_NATIVE_OPTIONS_FILE))' \
-		VARIANT='$(BUILD_VARIANT)' o='$(BUILD_o)' d='$(BUILD_d)' \
-		i='t' psi='t' c='$(BUILD_c)' wpo='$(BUILD_wpo)' \
-		QUIET_BUILD_OPTIONS=1
-
-BUILD_OPTION_NAMES := o d cl i cp0 fc xf xl p xp bp xbp c loadspd dumpspd \
-                      loadbpd dumpbpd compile pdhtml gac gic pps psi wpo
-VARIANT := $(BUILD_VARIANT)
-o := $(BUILD_o)
-d := $(BUILD_d)
-BUILD_TEST_OPTIMIZE_LEVEL := $(if $(filter 0,$(o)),0,2)
+BUILD_TEST_OPTIMIZE_LEVEL := $(if $(filter 0,$(call root_option,o)),0,2)
 TEST_COMPILER_SCRIPTS := ../tools/compile-test.ss ../tools/compiler-options.ss
-TEST_COMPILER_ARGUMENTS := 'o=$(BUILD_TEST_OPTIMIZE_LEVEL)' 'd=$(d)'
+TEST_COMPILER_ARGUMENTS := 'o=$(BUILD_TEST_OPTIMIZE_LEVEL)' 'd=$(call root_option,d)'
 COVERAGE_ENABLED := $(if $(filter coverage,$(BUILD_VARIANT)),1,)
-
-include test-files.mk
 
 NET_TEST_SUPPORT := net-common.ss net-ftp-common.ss net-ftp-server-process.ss net-ssh-common.ss \
                     net-lws-fixture.ss net-socket-fixture.ss net-tls-fixture.ss
 
 OBJS_TEST := $(SRCS_TEST:.ss=.so)
-TEST_FILE_GOALS :=
-
-ifneq ($(filter test,$(MAKECMDGOALS)),)
-TEST_FILE_GOALS := $(filter-out test,$(MAKECMDGOALS))
-INVALID_TEST_FILES := $(filter-out $(SRCS_TEST) $(STRESS_TESTS),$(TEST_FILE_GOALS))
-ifneq ($(strip $(INVALID_TEST_FILES)),)
-$(error unsupported test file(s): $(INVALID_TEST_FILES))
+ifeq ($(MAKECMDGOALS),test-non-net)
+TEST_OBJS := $(SRCS_NON_NET_TEST:.ss=.so)
+else
+TEST_OBJS := $(if $(strip $(TEST_FILES)),$(TEST_FILES:.ss=.so),$(OBJS_TEST))
 endif
-ifneq ($(strip $(TEST_FILE_GOALS)),)
-$(TEST_FILE_GOALS): ;
-endif
-endif
-TEST_OBJS := $(if $(TEST_FILE_GOALS),$(TEST_FILE_GOALS:.ss=.so),$(OBJS_TEST))
 
 HTTP_ERROR_SOAK_SECONDS ?= 300
 HTTP_ERROR_SOAK_TESTS := net-http net-lws-http2 net-lws-server
@@ -77,7 +59,7 @@ export MAT_FIXTURE_WEBSOCKETS_LIBS := $(RESOLVED_WEBSOCKETS_LIBS)
 export MAT_FIXTURE_OPENSSL_CFLAGS := $(RESOLVED_OPENSSL_CFLAGS)
 export MAT_FIXTURE_OPENSSL_LIBS := $(RESOLVED_OPENSSL_LIBS)
 
-mat.so: mat.sls $(TEST_COMPILER_SCRIPTS) | prepare-cspp
+mat.so: mat.sls ../cspp ../cspp.lib $(TEST_COMPILER_SCRIPTS)
 	@stdout=$@.build.stdout; stderr=$@.build.stderr; \
 	rm -f "$$stdout" "$$stderr"; \
 	printf '%s\n' "== compiling mat.sls =="; \
@@ -88,7 +70,7 @@ mat.so: mat.sls $(TEST_COMPILER_SCRIPTS) | prepare-cspp
 	if [ $$status -ne 0 ]; then exit $$status; fi
 
 $(OBJS_TEST) $(STRESS_TESTS:.ss=.so): %.so: %.ss mat.so $(NET_TEST_SUPPORT) ../cspp.lib \
-	../cspp $(TEST_COMPILER_SCRIPTS) | prepare-cspp
+	../cspp $(TEST_COMPILER_SCRIPTS)
 	@stdout=$@.build.stdout; stderr=$@.build.stderr; \
 	rm -f "$$stdout" "$$stderr"; \
 	../cspp --script=../tools/compile-test.ss -- $(TEST_COMPILER_ARGUMENTS) -- \
@@ -145,88 +127,77 @@ net-ftp.so: net-ftp-startup-process.ss
 
 test-all: test
 
-test-non-net:
-	@test -n "$(SRCS_NON_NET_TEST)" || { echo 'non-net test selection is empty' >&2; exit 1; }
-	@$(MAKE) --no-print-directory test $(SRCS_NON_NET_TEST)
-
 .PHONY: test-release-package
-test-release-package: prepare-cspp
+test-release-package:
 	@cd .. && ./cspp --script=tests/release-package.ss
 
-test: prepare-cspp mat.so $(TEST_OBJS) ../tools/run-test.ss
-	@cleanup() { \
-	  rm -f *.out *.stdout *.stderr *.build.stdout *.build.stderr *.covout coverage.covout; \
-	  rm -f /tmp/cspp-net-test-cert.pem /tmp/cspp-net-test-key.pem \
-	    /tmp/cspp-net-test-san-cert.pem /tmp/cspp-net-test-san-key.pem \
-	    /tmp/cspp-net.sock /tmp/cspp-net-ftp-*.txt /tmp/cspp-net-ftp-*.bin \
-	    /tmp/cspp-net-sftp-*.bin /tmp/cspp-net-scp-*.txt /tmp/cspp-net-ssh-*.txt; \
-	  rm -rf /tmp/cspp-net-ftp-root /tmp/cspp-net-ftp-link-source \
-	    /tmp/cspp-net-ftp-tree-source /tmp/cspp-net-ftp-tree-dest \
-	    /tmp/cspp-example-sftp /tmp/explicit-cspp-sftp-state \
-	    /tmp/upload-root; \
-	}; \
-	trap 'cleanup; rm -f lws-http2-fixture' EXIT HUP INT TERM; cleanup
-	@status=0; \
-	for item in $(TEST_OBJS); do \
-	  stdout="$$item.stdout"; stderr="$$item.stderr"; \
-	  rm -f "$$stdout" "$$stderr"; \
-	  printf '%s\n' "== running $$item =="; \
-	  if [ -n "$(COVERAGE_ENABLED)" ]; then \
-	    covin_files=$$(find ../src/cspp -type f -name '*.covin' -print); \
-	    ../cspp --script=coverage-init.ss "$$item" "$${item%.so}.covout" $$covin_files >"$$stdout" 2>"$$stderr"; \
-	  else \
-	    ../cspp --script=../tools/run-test.ss "$$item" >"$$stdout" 2>"$$stderr"; \
-	  fi; \
-	  code=$$?; \
-	  if [ -s "$$stdout" ]; then cat "$$stdout"; fi; \
-	  if [ -s "$$stderr" ]; then cat "$$stderr" >&2; fi; \
-	  if [ $$code -ne 0 ]; then status=1; fi; \
-	  if grep -Eq 'Bug|Error' "$$stdout" "$$stderr"; then status=1; fi; \
-	 done; \
-	 if [ -n "$(COVERAGE_ENABLED)" ]; then \
-	   covin_files=$$(find ../src/cspp -type f -name '*.covin' -print); \
-	   covout_files=$$(find . -maxdepth 1 -type f -name '*.covout' -print); \
-	   set -- $$covin_files; covin_count=$$#; \
-	   ../cspp --script=coverage-report.ss "$$covin_count" coverage.covout $$covin_files $$covout_files; \
-	   report_code=$$?; if [ $$report_code -ne 0 ]; then status=1; fi; \
-	 fi; \
-	 exit $$status
+define test-cleanup
+cleanup() {
+  rm -f *.out *.stdout *.stderr *.build.stdout *.build.stderr *.covout
+}
+endef
+
+define prepare-test-run
+$(test-cleanup)
+workspace= runner= cancelled=
+cancel() {
+  cancelled=$${cancelled:-$$1}
+  # A signal can arrive after the runner starts and before its PID is saved.
+  if [ -z "$$runner" ]; then return; fi
+  trap '' HUP INT TERM
+  kill -TERM "$$runner" 2>/dev/null || :
+  wait "$$runner" || :
+  exit "$$cancelled"
+}
+trap 'cancel 129' HUP; trap 'cancel 130' INT; trap 'cancel 143' TERM
+endef
+
+define start-test-run
+teardown() {
+  trap '' HUP INT TERM
+  cleanup
+  test -z "$$workspace" || rm -rf -- "$$workspace"
+}
+trap teardown EXIT
+cleanup
+if [ -n "$$cancelled" ]; then exit "$$cancelled"; fi
+# Let mktemp return its pathname even if the recipe receives a group signal.
+workspace=$$(trap '' HUP INT TERM; exec mktemp -d) || exit "$${cancelled:-1}"
+run_suites() {
+  if [ -n "$$cancelled" ]; then exit "$$cancelled"; fi
+  ../cspp --script=../tools/run-tests.ss -- "$$@" & runner=$$!
+  if [ -n "$$cancelled" ]; then cancel "$$cancelled"; fi
+  status=0
+  wait "$$runner" || status=$$?
+  runner=
+  return "$$status"
+}
+endef
+
+test test-non-net: mat.so $(TEST_OBJS) ../tools/run-test.ss ../tools/run-tests.ss
+	@$(prepare-test-run)
+	$(start-test-run)
+	run_suites "$(COVERAGE_ENABLED)" "$$workspace" $(TEST_OBJS)
 
 .PHONY: test-http-error-soak
-test-http-error-soak: prepare-cspp mat.so $(HTTP_ERROR_SOAK_OBJS) ../tools/run-test.ss
-	@case "$(HTTP_ERROR_SOAK_SECONDS)" in \
+test-http-error-soak: mat.so $(HTTP_ERROR_SOAK_OBJS) ../tools/run-test.ss ../tools/run-tests.ss
+	@$(prepare-test-run)
+	case "$(HTTP_ERROR_SOAK_SECONDS)" in \
 	  ''|*[!0-9]*) \
 	    printf '%s\n' "HTTP_ERROR_SOAK_SECONDS must be a positive integer" >&2; exit 2 ;; \
 	esac
 	@if [ "$(HTTP_ERROR_SOAK_SECONDS)" -le 0 ]; then \
 	  printf '%s\n' "HTTP_ERROR_SOAK_SECONDS must be a positive integer" >&2; exit 2; \
 	fi
-	@cleanup() { \
-	  rm -f *.out *.stdout *.stderr *.build.stdout *.build.stderr; \
-	  rm -f /tmp/cspp-net-test-cert.pem /tmp/cspp-net-test-key.pem \
-	    /tmp/cspp-net-test-san-cert.pem /tmp/cspp-net-test-san-key.pem \
-	    /tmp/cspp-net.sock /tmp/cspp-net-ftp-*.txt /tmp/cspp-net-ftp-*.bin \
-	    /tmp/cspp-net-sftp-*.bin /tmp/cspp-net-scp-*.txt /tmp/cspp-net-ssh-*.txt; \
-	  rm -rf /tmp/cspp-net-ftp-root /tmp/cspp-net-ftp-link-source \
-	    /tmp/cspp-net-ftp-tree-source /tmp/cspp-net-ftp-tree-dest \
-	    /tmp/cspp-example-sftp /tmp/explicit-cspp-sftp-state \
-	    /tmp/upload-root; \
-	}; \
-	trap 'cleanup; rm -f lws-http2-fixture' EXIT HUP INT TERM; cleanup
-	@start=$$(date +%s); deadline=$$((start + $(HTTP_ERROR_SOAK_SECONDS))); round=0; \
+	$(start-test-run)
+	start=$$(date +%s); deadline=$$((start + $(HTTP_ERROR_SOAK_SECONDS))); round=0; \
 	while :; do \
 	  round=$$((round + 1)); \
 	  for base in $(HTTP_ERROR_SOAK_TESTS); do \
-	    stdout="$$base.stdout"; stderr="$$base.stderr"; \
-	    rm -f "$$stdout" "$$stderr"; \
 	    printf '%s\n' "== soak round $$round: $$base.so =="; \
-	    ../cspp --script=../tools/run-test.ss "$$base.so" >"$$stdout" 2>"$$stderr"; \
-	    code=$$?; \
-	    if [ -s "$$stdout" ]; then cat "$$stdout"; fi; \
-	    if [ -s "$$stderr" ]; then cat "$$stderr" >&2; fi; \
-	    if [ $$code -ne 0 ] || grep -Eq 'Bug|Error' "$$stdout" "$$stderr"; then \
-	      exit 1; \
-	    fi; \
+	    mkdir -- "$$workspace/suite" || exit 1; \
+	    run_suites "" "$$workspace/suite" "$$base.so" || exit 1; \
+	    rm -rf -- "$$workspace/suite"; \
 	  done; \
 	  now=$$(date +%s); \
 	  if [ $$now -ge $$deadline ]; then \
@@ -261,7 +232,7 @@ test-optional-native:
 	@../cspp --script=optional-library-runtime.ss
 
 .PHONY: test-lws-runtime-lock
-test-lws-runtime-lock: prepare-cspp
+test-lws-runtime-lock:
 ifeq ($(WEBSOCKETS_ENABLED),1)
 	@CC='$(CC)' CPPFLAGS='$(CPPFLAGS)' LDFLAGS='$(LDFLAGS)' \
 	  LWS_CFLAGS='$(RESOLVED_WEBSOCKETS_CFLAGS) $(RESOLVED_OPENSSL_CFLAGS)' \
@@ -272,11 +243,8 @@ endif
 
 .PHONY: clean
 clean:
-	@rm -f *.so *.out *.stdout *.stderr *.build.stdout *.build.stderr lws-http2-fixture
-	@rm -f /tmp/cspp-net-test-cert.pem /tmp/cspp-net-test-key.pem \
-	  /tmp/cspp-net-test-san-cert.pem /tmp/cspp-net-test-san-key.pem \
-	  /tmp/cspp-net.sock /tmp/cspp-net-ftp-*.txt /tmp/cspp-net-ftp-*.bin \
-	  /tmp/cspp-net-sftp-*.bin /tmp/cspp-net-scp-*.txt /tmp/cspp-net-ssh-*.txt
-	@rm -rf /tmp/cspp-net-ftp-root /tmp/cspp-net-ftp-link-source \
-	  /tmp/cspp-net-ftp-tree-source /tmp/cspp-net-ftp-tree-dest \
-	  /tmp/cspp-example-sftp /tmp/explicit-cspp-sftp-state /tmp/upload-root
+	@$(test-cleanup)
+	cleanup
+	rm -f *.so lws-http2-fixture
+
+endif
