@@ -21,20 +21,18 @@
   (path-parent (path-parent (path-build (current-directory) (car (command-line))))))
 
 (define run-case
-  (lambda (mode)
-    (let* ([fixture (cond [(string=? mode "tilde-lookup-gc") "system-lookup-fixture.so"]
-                          [(string=? mode "native-allocation-errors")
-                           "system-allocation-fixture.so"]
-                          [else #f])]
-           [command (format "exec ~a setsid ~a --script=~a ~a"
-                           (if fixture
-                               (string-append "env LD_PRELOAD="
-                                 (shell-quote
-                                   (path-build test-root (string-append "tests/" fixture))))
-                               "")
-                           (shell-quote (path-build test-root "cspp"))
-                           (shell-quote (path-build test-root "tests/system-runtime.ss"))
-                           (shell-quote mode))])
+  (lambda (library mode)
+    ;; The loader splits LD_PRELOAD on spaces and colons after shell parsing.
+    (let* ([prefix (if (string=? library "")
+                       "exec setsid"
+                       (format "cd ~a && exec setsid env LD_PRELOAD=~a"
+                               (shell-quote (path-parent library))
+                               (shell-quote (string-append "./" (path-last library)))))]
+           [command (format "~a ~a --script=~a ~a"
+                            prefix
+                            (shell-quote (path-build test-root "cspp"))
+                            (shell-quote (path-build test-root "tests/system-runtime.ss"))
+                            (shell-quote mode))])
       (let-values ([(input output errors pid) (open-process-ports command 'block #f)])
         (dynamic-wind
           void
@@ -70,4 +68,5 @@
             (for-each (lambda (port) (unless (port-closed? port) (close-port port)))
                       (list input output errors))))))))
 
-(for-each run-case (cdr (command-line)))
+(let ([arguments (command-line-arguments)])
+  (for-each (lambda (mode) (run-case (car arguments) mode)) (cdr arguments)))

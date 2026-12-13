@@ -13,11 +13,26 @@
        (let ([fd ((foreign-procedure "pidfd_open" (int unsigned) int) (getpid) 0)])
          (and (>= fd 0) (begin ((foreign-procedure "close" (int) int) fd) #t)))))
 
-;; Keep the independent supervisor: CSPP process regressions must not disable its deadline.
+(define-mat-fixture system-lookup-library file
+  (lambda (fixture)
+    (mat-fixture-compile-c fixture "../src/cspp/c/system_lookup_fixture.c"
+                           "system-lookup-fixture.so" #t #f '("-ldl"))))
+
+(define-mat-fixture system-allocation-library file
+  (lambda (fixture)
+    (mat-fixture-compile-c fixture "../src/cspp/c/system_allocation_fixture.c"
+                           "system-allocation-fixture.so" #t #f '("-ldl"))))
+
+;; Keep the watchdog independent of the CSPP process operations under test.
 (define run-runtime-cases
-  (lambda (modes)
-    (= 0 (system (format "~a --script=~a/tests/system-runtime-runner.ss ~a"
-                         system-test-launcher system-test-root modes)))))
+  (lambda (fixture . modes)
+    (let ([arguments
+           (cons* system-test-launcher
+                  (string-append "--script=" system-test-root "/tests/system-runtime-runner.ss")
+                  (or fixture "") modes)])
+      (zero? (system (apply string-append "exec"
+                       (map (lambda (argument) (string-append " " (mat-shell-quote argument)))
+                            arguments)))))))
 
 ;; Leave syscall flags and injection settings visible beside each regression.
 (define-syntax run-native-fault-case
@@ -30,7 +45,8 @@
 (mat system-tilde-lookup-allows-collection
 
   ;; Error case: slow account services used by tilde expansion must not stall other threads' GC.
-  (run-runtime-cases "tilde-lookup-gc"))
+  (mat-with-fixtures ([library (system-lookup-library)])
+    (run-runtime-cases library "tilde-lookup-gc")))
 
 (mat system-preexec-signal-dispositions
 
@@ -53,17 +69,17 @@
 (mat system-resource-acquisition-interrupts
 
   ;; Error case: resource handoff needs isolation because the old implementation leaves children.
-  (run-runtime-cases "ownership-interrupts handoff-interrupt-depth"))
+  (run-runtime-cases #f "ownership-interrupts" "handoff-interrupt-depth"))
 
 (mat system-live-wait-notification
 
   ;; Error case: wait notification must preserve timeout, concurrent reaping, and GC contracts.
-  (run-runtime-cases "wait-notification wait-interrupt pending-wait-interrupt"))
+  (run-runtime-cases #f "wait-notification" "wait-interrupt" "pending-wait-interrupt"))
 
 (mat system-native-operation-interrupts
 
   ;; Error case: synchronous native operations must retain cleanup while servicing Scheme handlers.
-  (run-runtime-cases "native-interrupts native-continuation-lifetime timeout-grace"))
+  (run-runtime-cases #f "native-interrupts" "native-continuation-lifetime" "timeout-grace"))
 
 (mat system-live-wait-fallback
 
@@ -93,12 +109,14 @@
 (mat system-native-error-details
 
   ;; Error case: native allocation and localized messages need isolation from the test runner.
-  (run-runtime-cases "native-allocation-errors localized-errors legacy-localized-errors"))
+  (mat-with-fixtures ([library (system-allocation-library)])
+    (and (run-runtime-cases library "native-allocation-errors")
+         (run-runtime-cases #f "localized-errors" "legacy-localized-errors"))))
 
 (mat system-pipeline-descriptor-limit
 
   ;; Error case: pipeline launch must use a bounded number of connection descriptors.
-  (run-runtime-cases "pipeline-low-descriptor-limit"))
+  (run-runtime-cases #f "pipeline-low-descriptor-limit"))
 
 (mat system-spawn-without-descriptor-enumeration
 
@@ -190,14 +208,13 @@
 (mat system-runtime-isolation
 
   ;; Error case: native stalls, crashes, inherited input, and child cleanup need isolation.
-  (run-runtime-cases
-    (string-append "boundaries capture gc inherit wait ports environment-race signals "
-                   "pipeline-contracts vfork-rejected")))
+  (run-runtime-cases #f "boundaries" "capture" "gc" "inherit" "wait" "ports"
+    "environment-race" "signals" "pipeline-contracts" "vfork-rejected"))
 
 (mat system-loader-concurrency
 
   ;; Error case: loading new libraries while listing them must not deadlock Chez's runtime.
-  (run-runtime-cases "loader-list-race"))
+  (run-runtime-cases #f "loader-list-race"))
 
 (mat system-command-exit-notification
 

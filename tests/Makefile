@@ -111,14 +111,6 @@ library-imports.so: library-foundation-process.ss
 
 digest.so: digest-process.py
 
-ifeq ($(RESOLVED_WITH_OPENSSL),1)
-crypto-memory-fixture.so: ../src/cspp/c/crypto_memory_fixture.c $(ROOT_NATIVE_OPTIONS_FILE)
-	$(CC) $(CPPFLAGS) $(RESOLVED_OPENSSL_CFLAGS) -Wall -Wextra -O2 -fPIC \
-	  -shared $< -o $@ $(LDFLAGS) $(RESOLVED_OPENSSL_LIBS)
-
-crypto-hardening.so: crypto-memory-fixture.so
-endif
-
 crypto-hardening.so: crypto-envelope-memory.py crypto-envelope-memory.ss
 crypto-hardening.so: crypto-thread-process.py crypto-thread-process.ss
 crypto-hardening.so: crypto-continuation-process.py crypto-continuation-process.ss
@@ -141,14 +133,7 @@ parser-elf.so: parser-elf-regressions.ss $(wildcard data/elf-review/*.elf)
 
 parser-wasm.so: data/wasm-core3.wat data/wasm-core3.wasm
 
-system-runtime-suite.so: system-runtime.ss system-runtime-runner.ss system-lookup-fixture.so \
-                         system-allocation-fixture.so
-
-system-lookup-fixture.so: ../src/cspp/c/system_lookup_fixture.c
-	$(CC) $(CPPFLAGS) -Wall -Wextra -O2 -fPIC -shared $< -o $@ $(LDFLAGS) -ldl
-
-system-allocation-fixture.so: ../src/cspp/c/system_allocation_fixture.c
-	$(CC) $(CPPFLAGS) -Wall -Wextra -O2 -fPIC -shared $< -o $@ $(LDFLAGS) -ldl
+system-runtime-suite.so: system-runtime.ss system-runtime-runner.ss
 
 system-process.so: system-process-cleanup-probe.ss system-process-handoff.ss system-native-cleanup.ss \
                    system-process-mutex.ss

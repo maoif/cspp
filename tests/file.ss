@@ -10,17 +10,22 @@
 (define $random-file (lambda () (format "testfile_~a_~a" (random 9999) (time-nanosecond (current-time)))))
 (define $rand-sign (lambda () (if (= 1 (mod (random 100) 2)) -1 1)))
 
-(define $with-fs-fixture
-  (lambda (proc)
+(define-mat-fixture filesystem-tree clause
+  (lambda (fixture)
     (let ([root ($random-file)])
-      (dynamic-wind
-        (lambda ()
-          (mkdir root)
-          (mkdir (path-build root "sub"))
-          (file-touch (path-build root "top.txt"))
-          (file-touch (path-build (path-build root "sub") "nested.txt")))
-        (lambda () (proc root))
-        (lambda () (when (file-directory? root #f) (file-removetree root)))))))
+      (mkdir root)
+      (mat-fixture-cleanup! fixture
+        (lambda () (when (file-directory? root #f) (file-removetree root))))
+      (mkdir (path-build root "sub"))
+      (file-touch (path-build root "top.txt"))
+      (file-touch (path-build (path-build root "sub") "nested.txt"))
+      root)))
+
+(define-syntax $with-fs-fixture
+  (syntax-rules ()
+    [(_ procedure)
+     (mat-with-fixtures ([root (filesystem-tree)])
+       (procedure root))]))
 
 (define $with-file-home
   (lambda (home proc)
@@ -3872,15 +3877,18 @@
             #t))
 
 
-(define $with-fswatcher-fixture
-  (lambda (proc)
-    ($with-fs-fixture
-      (lambda (root)
-        (let ([watcher (make-fswatcher #f)])
-          (dynamic-wind
-            void
-            (lambda () (proc root watcher))
-            (lambda () (close-fswatcher watcher))))))))
+(define-mat-fixture filesystem-watcher clause
+  (lambda (fixture)
+    (let ([watcher (make-fswatcher #f)])
+      (mat-fixture-cleanup! fixture (lambda () (close-fswatcher watcher)))
+      watcher)))
+
+(define-syntax $with-fswatcher-fixture
+  (syntax-rules ()
+    [(_ procedure)
+     (mat-with-fixtures ([root (filesystem-tree)]
+                         [watcher (filesystem-watcher)])
+       (procedure root watcher))]))
 
 (define $fswatcher-drain
   (lambda (watcher)
