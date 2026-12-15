@@ -485,7 +485,7 @@
                                   "sh" "../libcspp.so"
                    :stdout capture
                    :stderr capture
-                   :timeout 10000)]
+                   :timeout (begin (test-timeout 10000)))]
                 [output (successful-process-output result)])
            (and output (readelf-header-matches? file output))))
 

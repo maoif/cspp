@@ -4520,7 +4520,7 @@
             (process-capture "wasm-objdump" "-x" (begin path)
               :stdout capture
               :stderr capture
-              :timeout 10000)]
+              :timeout (begin (test-timeout 10000)))]
            [output (successful-process-output result)])
       (and output (wasm-objdump-counts-match? module output)))))
 

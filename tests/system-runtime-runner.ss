@@ -20,6 +20,8 @@
 (define test-root
   (path-parent (path-parent (path-build (current-directory) (car (command-line))))))
 
+(load (path-build test-root "tests/test-timeout.ss"))
+
 (define run-case
   (lambda (library mode)
     ;; The loader splits LD_PRELOAD on spaces and colons after shell parsing.
@@ -43,9 +45,10 @@
             ;; Concurrent environment growth and 300 process launches can exceed that on CI.
             (let ([status (make-bytevector 4 0)]
                   [deadline (+ (clock-ms)
-                               (cond [(string=? mode "environment-race") 60000]
-                                     [(string=? mode "loader-list-race") 30000]
-                                     [else 15000]))])
+                               (test-timeout
+                                 (cond [(string=? mode "environment-race") 60000]
+                                       [(string=? mode "loader-list-race") 30000]
+                                       [else 15000])))])
               (let loop ()
                 (let ([result (native-wait pid status 1)])
                   (cond

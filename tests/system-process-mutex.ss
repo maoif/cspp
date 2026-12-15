@@ -1,6 +1,8 @@
 (import (cspp)
         (cspp system))
 
+(load (path-build (path-parent (car (command-line))) "test-timeout.ss"))
+
 (define previous (timer-interrupt-handler))
 (define sentinel (list 'process-mutex-interrupt))
 (define escape #f)
@@ -21,7 +23,7 @@
       (with-mutex gate
         (let loop ()
           (unless done?
-            (unless (condition-wait ready gate (make-time 'time-duration 0 5))
+            (unless (condition-wait ready gate (make-time 'time-duration 0 (test-timeout 5)))
               (unless done?
                 (error 'process-mutex "another thread cannot read status"
                        interrupt-kind operation ticks)))
@@ -55,7 +57,7 @@
                 (cons 'no-hang process-wait/no-hang)
                 (cons 'kill (lambda (process) (process-kill process 15)))
                 (cons 'wait process-wait)
-                (cons 'wait-timeout (lambda (process) (process-wait/timeout process 100))))))
+                (cons 'wait-timeout (lambda (process) (process-wait/timeout process (test-timeout 100)))))))
       '(exception continuation))
     (unless (> interruptions 0) (error 'process-mutex "interrupt sweep did not run a handler")))
   (lambda () (set-timer 0) (timer-interrupt-handler previous)))

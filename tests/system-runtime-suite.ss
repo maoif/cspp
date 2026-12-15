@@ -40,7 +40,7 @@
     [(_ mode argument ...)
      (process-exit-success?
        (process-run strace argument ...
-         (begin system-test-launcher) (begin system-test-fault-script) mode :timeout 5000))]))
+         (begin system-test-launcher) (begin system-test-fault-script) mode :timeout (begin (test-timeout 5000))))]))
 
 (mat system-tilde-lookup-allows-collection
 
@@ -63,7 +63,8 @@
   (if system-test-strace?
       (run-native-fault-case "spawn-interrupt"
           "-f" "-qq" "-e" "trace=close_range"
-          "-e" "inject=close_range:delay_enter=800ms:when=1" "-o" "/dev/null")
+          "-e" (format "inject=close_range:delay_enter=~ams:when=1" (test-timeout 800))
+          "-o" "/dev/null")
       #t))
 
 (mat system-resource-acquisition-interrupts

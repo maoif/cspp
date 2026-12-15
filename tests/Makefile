@@ -59,7 +59,7 @@ export MAT_FIXTURE_WEBSOCKETS_LIBS := $(RESOLVED_WEBSOCKETS_LIBS)
 export MAT_FIXTURE_OPENSSL_CFLAGS := $(RESOLVED_OPENSSL_CFLAGS)
 export MAT_FIXTURE_OPENSSL_LIBS := $(RESOLVED_OPENSSL_LIBS)
 
-mat.so: mat.sls ../cspp ../cspp.lib $(TEST_COMPILER_SCRIPTS)
+mat.so: mat.sls test-timeout.ss ../cspp ../cspp.lib $(TEST_COMPILER_SCRIPTS)
 	@stdout=$@.build.stdout; stderr=$@.build.stderr; \
 	rm -f "$$stdout" "$$stderr"; \
 	printf '%s\n' "== compiling mat.sls =="; \

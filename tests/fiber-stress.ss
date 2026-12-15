@@ -48,7 +48,7 @@
 ;; Allow five minutes per parallel run on slower machines. GC pauses delay the
 ;; fiber watchdog too; use an external process timeout when investigating stalls.
 ;; Scalar validation runs on the calling thread, outside this watchdog.
-(define fiber-stress-watchdog-milliseconds 300000)
+(define fiber-stress-watchdog-milliseconds (test-timeout 300000))
 
 ;; Each stress result is checked exactly. Mandelbrot and Monte Carlo also run
 ;; separate scalar references, so changing dimensions, sample count, or worker

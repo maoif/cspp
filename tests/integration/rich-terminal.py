@@ -1,9 +1,9 @@
 """Exercise rich sizing against a real, resizable POSIX terminal."""
+import runpy
 import errno
 import fcntl
 import os
 from pathlib import Path
-import platform
 import pty
 import re
 import selectors
@@ -15,8 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# RISC-V CI needs twice the x86 watchdog budget.
-TIMEOUT_SCALE = 2 if platform.machine() == "riscv64" else 1
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 END = b"\x1b]0;CSPP-END\x07"
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 

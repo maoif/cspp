@@ -2,6 +2,8 @@
         (cspp file)
         (cspp system))
 
+(load (path-build (path-parent (car (command-line))) "test-timeout.ss"))
+
 ;; This driver runs under strace syscall injection, separately from the test runner.
 (define mode (string->symbol (cadr (command-line))))
 (case mode
@@ -32,7 +34,7 @@
        (set! child (process-spawn "/bin/true" '() '())))
      (process-wait child)
      (unless (and handled (= 0 (time-second handled))
-                  (< (time-nanosecond handled) 250000000)
+                  (< (time-nanosecond handled) (test-timeout 250000000))
                   (= fds (length (directory-list "/proc/self/fd"))))
        (error 'system-native-faults "spawn deferred its handler or leaked descriptors")))]
 
@@ -92,12 +94,13 @@
    (let ([start (current-time 'time-monotonic)])
      (unless
        (guard (condition [(system-error? condition) (= 5 (system-error-code condition))])
-         (process-capture-pipeline '(("/bin/sleep" "3") ("/bin/echo" "out")))
+         (process-capture-pipeline
+           `(("/bin/sleep" ,(number->string (test-timeout 3))) ("/bin/echo" "out")))
          #f)
        (error 'system-native-faults "pipeline lost the capture error"))
      (let ([elapsed (time-difference (current-time 'time-monotonic) start)])
        (unless (< (+ (* 1000 (time-second elapsed))
-                     (quotient (time-nanosecond elapsed) 1000000)) 1500)
+                     (quotient (time-nanosecond elapsed) 1000000)) (test-timeout 1500))
          (error 'system-native-faults "pipeline waited for an upstream stage after I/O failure"))))]
 
   [(filesystem-gc pipeline-run-gc pipeline-capture-gc pipeline-spawn-gc)

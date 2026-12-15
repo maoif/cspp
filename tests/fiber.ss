@@ -4,9 +4,7 @@
         (cspp concurrency fiber)
         (cspp net operation))
 
-;; RISC-V CI needs twice the x86 subprocess watchdog budget.
-(define fiber-test-process-timeout
-  (if (memq (machine-type) '(rv64le trv64le)) 10000 5000))
+(define fiber-test-process-timeout (test-timeout 5000))
 
 ;; Bounded adaptations of the older spawn/yield/channel cases from `fiber.ss.bak`.
 ;; That legacy file labels `loko-tests` as adapted from Loko, and the sieve and
@@ -226,11 +224,12 @@
 
 ;; These bounds use the monotonic clock independently of the fiber timer implementation.
 (define fiber-test-deadline
-  (lambda (milliseconds)
-    (add-duration (current-time 'time-monotonic)
-                  (make-time 'time-duration
-                             (* (modulo milliseconds 1000) 1000000)
-                             (quotient milliseconds 1000)))))
+  (lambda (base-milliseconds)
+    (let ([milliseconds (test-timeout base-milliseconds)])
+      (add-duration (current-time 'time-monotonic)
+                    (make-time 'time-duration
+                               (* (modulo milliseconds 1000) 1000000)
+                               (quotient milliseconds 1000))))))
 
 (define fiber-test-await
   (lambda (ready? deadline)
@@ -631,7 +630,7 @@
                     ;; Negative case: a lost wakeup must fail without depending on fiber timers.
                     ;; Count elapsed time: queue optimization changes yields per second.
                     (let ([deadline (add-duration (current-time 'time-monotonic)
-                                                  (make-time 'time-duration 0 30))])
+                                                  (make-time 'time-duration 0 (test-timeout 30)))])
                       (let loop ()
                         (when (time<? (current-time 'time-monotonic) deadline)
                           (fiber-yield)

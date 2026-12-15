@@ -1,13 +1,12 @@
 """Run live worker lifecycle regressions with a timeout to catch shutdown hangs."""
+import runpy
 from pathlib import Path
-import platform
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# RISC-V CI needs twice the x86 watchdog budget.
-TIMEOUT_SCALE = 2 if platform.machine() == "riscv64" else 1
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 
 PAUSE = r'''
 (import (cspp)
@@ -30,7 +29,7 @@ PAUSE = r'''
                          (rich-live-refresh-rate-set! live 100)])
                   (milisleep 1))])
   (rich-live-start! live)
-  (let wait ([remaining 1000])
+  (let wait ([remaining (test-timeout 1000)])
     (when (and (< phase 4) (positive? remaining))
       (milisleep 1) (wait (- remaining 1))))
   (rich-live-stop! live))
@@ -54,14 +53,14 @@ RECOVERY = r'''
 (define output (open-output-string))
 (define live (make-rich-live value (rich-console :output-port output) 100 #f))
 (rich-live-start! live)
-(let wait ([remaining 1000])
+(let wait ([remaining (test-timeout 1000)])
   (when (and (< calls 2) (positive? remaining))
     ((rich-sleep) 0.001) (wait (- remaining 1))))
 ;; Give the worker's failure handler time to finish before restarting it.
 ((rich-sleep) 0.02)
 (set! fail? #f)
 (rich-live-start! live)
-(let wait ([remaining 1000])
+(let wait ([remaining (test-timeout 1000)])
   (when (and (< calls 3) (positive? remaining))
     ((rich-sleep) 0.001) (wait (- remaining 1))))
 (rich-live-stop! live)
@@ -90,7 +89,7 @@ STOP = r'''
 (rich-live-stop! live)
 (define duration (time-difference (current-time 'time-monotonic) before))
 (close-port output)
-(unless (< (+ (time-second duration) (/ (time-nanosecond duration) 1e9)) 0.5)
+(unless (< (+ (time-second duration) (/ (time-nanosecond duration) 1e9)) (test-timeout 0.5))
   (error 'live-stop "shutdown waited for the refresh interval"))
 '''
 
@@ -135,7 +134,7 @@ SELF_STOP = r'''
   (lambda (output)
     (set! live (make-rich-live value (rich-console :output-port output) 100 #t))
     (rich-live-start! live)
-    (let wait ([remaining 1000])
+    (let wait ([remaining (test-timeout 1000)])
       (when (and (not stopped?) (positive? remaining))
         (milisleep 1) (wait (- remaining 1))))
     (rich-live-stop! live)
@@ -223,7 +222,7 @@ CLEANUP_CHILD_STOP = r'''
   (lambda (output)
     (set! live (make-rich-live value (rich-console :output-port output) 100 #t))
     (rich-live-start! live)
-    (let wait ([remaining 1000])
+    (let wait ([remaining (test-timeout 1000)])
       (when (and (not cleanup-stopped?) (positive? remaining))
         (milisleep 1) (wait (- remaining 1))))
     (rich-live-stop! live)
@@ -260,7 +259,7 @@ STALE_CHILD_STOP = r'''
   (lambda (output)
     (set! live (make-rich-live value (rich-console :output-port output) 100 #t))
     (rich-live-start! live)
-    (let wait ([remaining 1000])
+    (let wait ([remaining (test-timeout 1000)])
       (when (and (not child) (positive? remaining))
         (milisleep 1) (wait (- remaining 1))))
     (unless child (error 'stale-child-stop "worker did not render"))
@@ -295,7 +294,7 @@ STATUS_RECOVERY = r'''
   (lambda (output)
     (set! status (make-rich-status "Working" (rich-console :output-port output) '("*") 0.005))
     (rich-status-start! status)
-    (let wait ([remaining 1000])
+    (let wait ([remaining (test-timeout 1000)])
       (when (and (< calls 2) (positive? remaining))
         (milisleep 1) (wait (- remaining 1))))
     (let ([failure (guard (condition [else condition]) (rich-status-stop! status) #f)])
@@ -528,7 +527,7 @@ STATUS_INITIAL_SETTERS = r'''
                                          '("*") 10000))
           (parameterize ([rich-sleep (lambda (seconds) (set! observed seconds))])
             (rich-status-start! status)
-            (let wait ([remaining 1000])
+            (let wait ([remaining (test-timeout 1000)])
               (when (and (< calls 2) (positive? remaining))
                 (milisleep 1) (wait (- remaining 1))))
             (rich-status-stop! status))
@@ -734,7 +733,7 @@ def main():
         )
         for name, source in cases:
             probe = Path(directory) / (name + ".ss")
-            probe.write_text(source)
+            probe.write_text('(load "tests/test-timeout.ss")\n' + source)
             result = subprocess.run([str(ROOT / "cspp"), "--script=" + str(probe)],
                                     cwd=ROOT, capture_output=True, timeout=5 * TIMEOUT_SCALE)
             assert result.returncode == 0 and not result.stdout and not result.stderr, result

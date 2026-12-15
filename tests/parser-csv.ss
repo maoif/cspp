@@ -107,7 +107,7 @@
                   (begin path)
                   :stdout capture
                   :stderr capture
-                  :timeout 10000)])
+                  :timeout (begin (test-timeout 10000)))])
            (equal? (csv-summary records) (successful-process-output result))))
 
      )

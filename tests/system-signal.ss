@@ -171,10 +171,10 @@
 
      (let ([p (process-spawn "sleep" '("5") '((stdout . null) (stderr . null)))])
        (send-process-signal p term)
-       (let ([status (process-wait/timeout p 1000)])
+       (let ([status (process-wait/timeout p (test-timeout 1000))])
          (eq? 'signal (process-exit-status-kind status))))
 
      (let ([p (process-spawn "sleep" '("5") '((stdout . null) (stderr . null)))])
        (send-signal (process-pid p) "TERM")
-       (let ([status (process-wait/timeout p 1000)])
+       (let ([status (process-wait/timeout p (test-timeout 1000))])
          (eq? 'signal (process-exit-status-kind status)))))
