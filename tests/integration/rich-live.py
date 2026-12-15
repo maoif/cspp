@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+SCHEME = ROOT / ".chezscheme-install" / "bin" / "scheme"
 
 TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 
@@ -733,9 +734,10 @@ def main():
         )
         for name, source in cases:
             probe = Path(directory) / (name + ".ss")
-            probe.write_text('(load "tests/test-timeout.ss")\n' + source)
-            result = subprocess.run([str(ROOT / "cspp"), "--script=" + str(probe)],
-                                    cwd=ROOT, capture_output=True, timeout=5 * TIMEOUT_SCALE)
+            probe.write_text('(load "cspp.lib")\n(load "tests/test-timeout.ss")\n' + source)
+            # Loading and compiling each probe under QEMU can take most of the budget.
+            result = subprocess.run([str(SCHEME), "--script", str(probe)],
+                                    cwd=ROOT, capture_output=True, timeout=10 * TIMEOUT_SCALE)
             assert result.returncode == 0 and not result.stdout and not result.stderr, result
 
 
