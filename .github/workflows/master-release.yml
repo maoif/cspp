@@ -35,9 +35,8 @@ jobs:
             image: ubuntu:24.04
           - arch: riscv64
             platform: linux/riscv64
-            runner: ubuntu-24.04
+            runner: ubuntu-24.04-riscv
             image: ubuntu:24.04
-            emulation: riscv64
           - arch: loongarch64
             platform: linux/loong64
             runner: ubuntu-24.04
@@ -162,8 +161,9 @@ jobs:
               notes.write(f"CSPP version: `{versions.pop()}`.\n\n")
               notes.write('Linux packages built on Ubuntu 24.04 for x64, arm64, and riscv64, '
                           'and Debian for loongarch64. All non-net tests passed on '
-                          'every architecture. Chez Scheme is cross-compiled for RISC-V and '
-                          'LoongArch; their CSPP builds, tests, and packaging use QEMU.\n\n')
+                          'every architecture. The RISC-V job runs natively on RISE. '
+                          'For LoongArch, CI cross-compiles Chez Scheme and uses QEMU '
+                          'to build, test, and package CSPP.\n\n')
               for arch in sorted(requirements):
                   notes.write(f"- `{arch}`: {', '.join(requirements[arch])}.\n")
               notes.write('\nExtract an archive anywhere and run `bin/cspp` on the '

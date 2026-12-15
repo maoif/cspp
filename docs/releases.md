@@ -26,10 +26,15 @@ Run the packaging regression tests with `make -C tests test-release-package`.
 
 Every push to `master` and every PR targeting `master` builds and runs all non-net tests
 on Ubuntu 24.04 for x64, arm64, and riscv64, and on the latest `ghcr.io/loong64/debian` image for
-loongarch64. x64 and arm64 use native runners. For riscv64 and loongarch64, the x64 runner
-first cross-compiles the pinned Chez Scheme; QEMU containers then build CSPP, run tests,
-and package and smoke-test the archives. The LoongArch job pulls `:latest` once and uses
-the image's APT sources and signing keys for both builds.
+loongarch64. The x64, arm64, and riscv64 jobs use native runners, with RISE providing the
+riscv64 runner. For loongarch64, the x64 runner first cross-compiles the pinned Chez Scheme.
+QEMU containers then build CSPP, run tests, and package and smoke-test the archive.
+The LoongArch job pulls `:latest` once and uses the image's APT sources and signing keys
+for both builds.
+
+The RISC-V job requires the RISE personal-account GitHub App to have access to this repository.
+[Installation instructions](https://ci.riseproject.dev/docs/getting-started/install.html#for-personal-accounts)
+
 PR checks upload verified packages as workflow artifacts but do not publish releases.
 For pushes to `master`, CI publishes a prerelease tagged `master-<full-commit-sha>`
 on the [releases page](https://github.com/maoif/cspp/releases) only after all four jobs pass.
