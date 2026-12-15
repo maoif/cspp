@@ -48,6 +48,23 @@
   start-test-socket-server)
 
 (define-mat-fixture stalled-test-socket-server clause
-  (lambda (fixture delay-ms)
-    (start-test-socket-server fixture 1
-      (lambda (client peer) (milisleep delay-ms)))))
+  (lambda (fixture)
+    (let ([lock (make-mutex)] [ready (make-condition)] [released? #f])
+      (let ([port
+             (start-test-socket-server fixture 1
+               (lambda (client peer)
+                 (with-mutex lock
+                   (let ([deadline (add-duration (current-time)
+                                     (make-time 'time-duration 0 (test-timeout 5)))])
+                     (let wait ()
+                       (unless released?
+                         (when (and (not (condition-wait ready lock deadline)) (not released?))
+                           (error 'stalled-test-socket-server "client exceeded fixture deadline"))
+                         (wait)))))))])
+        ;; Wake the silent peer before fixture cleanup joins the worker.
+        (mat-fixture-cleanup! fixture
+          (lambda ()
+            (with-mutex lock
+              (set! released? #t)
+              (condition-signal ready))))
+        port))))

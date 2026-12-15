@@ -61,8 +61,8 @@
                        (ssh-close session))))))))))
      (mat optional-net-ssh-operation
        (mat-requires (ssh)
-         (mat-with-fixtures ([port (stalled-test-socket-server 200)])
-           (ssh-net-error-timeout? (lambda () (ssh-open "127.0.0.1" port #f 50))))))
+         (mat-with-fixtures ([port (stalled-test-socket-server)])
+           (ssh-net-error-timeout? (lambda () (ssh-open "127.0.0.1" port #f (test-timeout 50)))))))
 
 (mat net-ssh-stderr-readiness
      (mat-requires (ssh)

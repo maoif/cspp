@@ -591,7 +591,7 @@
 
 (mat net-tls-handshake-readiness
      (mat-requires (openssl)
-       (mat-with-fixtures ([port (stalled-test-socket-server 200)])
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
          (let ([client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)]
                [operation #f])
@@ -599,7 +599,7 @@
              void
              (lambda ()
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (set! operation (tls-connect/nonblocking ctx client #f 100))
+               (set! operation (tls-connect/nonblocking ctx client #f (test-timeout 100)))
                (net-operation-step! operation)
                (and (eq? 'pending (net-operation-state operation))
                     (let ([target* (net-operation-poll-targets operation)])
@@ -657,7 +657,7 @@
 
 (mat net-tls-timeout
      (mat-requires (openssl)
-       (mat-with-fixtures ([port (stalled-test-socket-server 200)])
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
          (let ([client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
@@ -666,41 +666,29 @@
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (tls-net-error-timeout?
                 (lambda ()
-                  (call-with-tls-client ctx client 50 tls-session?))))
+                  (call-with-tls-client ctx client (test-timeout 50) tls-session?))))
              (lambda ()
                (close-tls-context ctx)
                (guard (c [else #f])
                  (close-socket client)))))))
      (mat-requires (openssl)
-       (let ([listener (open-socket 'inet 'stream)]
-             [server-ctx (make-tls-context 'server)])
-         (mat-with-fixtures ([files (tls-test-files)])
-           (load-tls-test-key-pair! server-ctx files))
-         (socket-set-option! listener 'reuse-address #t)
-         (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-         (socket-listen! listener 4)
-         (let ([port (socket-address-port (socket-local-address listener))]
-               [client (open-socket 'inet 'stream)])
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [port (stalled-test-socket-server)])
+         (let ([socket (open-socket 'inet 'stream)]
+               [server-ctx (make-tls-context 'server)])
            (dynamic-wind
              void
              (lambda ()
-               (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (let-values ([(accepted peer) (socket-accept listener)])
-                 (dynamic-wind
-                   void
-                   (lambda ()
-                     (tls-net-error-timeout?
-                      (lambda ()
-                        (call-with-tls-server server-ctx accepted 50 tls-session?))))
-                   (lambda ()
-                     (guard (c [else #f])
-                       (close-socket accepted))))))
+               (load-tls-test-key-pair! server-ctx files)
+               ;; TLS roles are independent of which peer initiated the TCP connection.
+               (socket-connect! socket (make-socket-address 'inet "127.0.0.1" port))
+               (tls-net-error-timeout?
+                (lambda ()
+                  (call-with-tls-server server-ctx socket (test-timeout 50) tls-session?))))
              (lambda ()
                (close-tls-context server-ctx)
                (guard (c [else #f])
-                 (close-socket client))
-               (guard (c [else #f])
-                 (close-socket listener))))))))
+                 (close-socket socket))))))))
 
 (mat net-tls-timeout-validation
      (mat-requires (openssl)

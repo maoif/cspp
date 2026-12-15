@@ -101,8 +101,8 @@
                 port
                 2000
                 ftp-session?))
-         (mat-with-fixtures ([port (stalled-test-socket-server 200)])
-           (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port) 50)])
+         (mat-with-fixtures ([port (stalled-test-socket-server)])
+           (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port) (test-timeout 50))])
              (dynamic-wind
                void
                (lambda () (ftp-net-error-timeout? (lambda () (ftp-list session))))

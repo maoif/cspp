@@ -218,11 +218,11 @@
            (lambda ()
              (websocket-server-close server)))))
      (mat-requires (websockets)
-       (mat-with-fixtures ([port (stalled-test-socket-server 150)])
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
          (websocket-net-error-message?
           "websocket connect timed out"
           (lambda ()
-            (websocket-connect (format "ws://127.0.0.1:~a/stall" port) 50)))))
+            (websocket-connect (format "ws://127.0.0.1:~a/stall" port) (test-timeout 50))))))
      (mat-requires (websockets)
        (let* ([port (reserve-loopback-port)]
               [server (websocket-listen "127.0.0.1" port)]
