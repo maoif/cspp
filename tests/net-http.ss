@@ -338,26 +338,90 @@
                      (not (fixture-header-ref received "Authorization" #f))
                      (not (fixture-header-ref received "Cookie" #f))))))))))
 
+(define-mat-fixture http-redirect-source clause
+  (lambda (fixture target-port)
+    (let ([lock (make-mutex)] [ready (make-condition)] [action 'wait])
+      (define (resume! next)
+        (with-mutex lock
+          (set! action next)
+          (condition-signal ready)))
+      (let ([port
+             (start-test-socket-server fixture 1
+               (lambda (socket peer)
+                 (when (with-mutex lock
+                         (let wait ()
+                           (case action
+                             [(wait) (condition-wait ready lock) (wait)]
+                             [else (eq? action 'send)])))
+                   (call-with-socket-ports socket
+                     (lambda (input output)
+                       (read-http-request-head input)
+                       (put-bytevector output
+                         (string->utf8
+                           (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/slow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                   target-port)))
+                       (flush-output-port output))))))])
+        (mat-fixture-cleanup! fixture (lambda () (resume! 'stop)))
+        (cons port (lambda () (resume! 'send)))))))
+
 (mat net-http-live-redirect-deadline
      ;; Error case: a redirect must retain the original deadline rather than start a new one.
      (mat-requires (websockets)
-       (mat-with-fixtures ([target-port (http1-fixture
-                            (lambda (input output)
-                        (read-http-request-head input)
-                        (milisleep 250)))])
-         (call-with-http1-response
-          (format "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:~a/slow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                  target-port)
-          (lambda (client uri)
-            (http-set-timeout! client 150)
-            (let ([operation (http-send/nonblocking client (make-http-request 'get uri))])
-              (net-operation-step! operation)
-              (let ([deadline (net-operation-deadline-ms operation)])
-                (guard (condition
-                        [else (and (net-error? condition)
-                                   (eq? 'timeout (net-error-kind condition)))])
-                  (net-operation-wait operation)
-                  #f))))))))
+       (let ([redirect-lock (make-mutex)] [redirect-received-ms #f])
+         (define monotonic-ms
+           (lambda ()
+             (let ([now (current-time 'time-monotonic)])
+               (+ (* (time-second now) 1000) (quotient (time-nanosecond now) 1000000)))))
+         (mat-with-fixtures ([target-port (http1-fixture
+                              (lambda (input output)
+                                (let read-head ()
+                                  (let ([line (read-crlf-line input)])
+                                    (when line
+                                      (if (string=? line "")
+                                          (begin
+                                            (with-mutex redirect-lock
+                                              (set! redirect-received-ms (monotonic-ms)))
+                                            ;; Hold the response until the client closes the socket.
+                                            (get-u8 input))
+                                          (read-head)))))))]
+                             [source (http-redirect-source target-port)])
+           (let ([client (http-open)] [source-port (car source)] [send-redirect! (cdr source)])
+             (dynamic-wind
+               void
+               (lambda ()
+                 (http-set-timeout! client http1-fixture-timeout-ms)
+                 (let* ([uri (format "http://127.0.0.1:~a/live" source-port)]
+                        [request (make-http-request 'get uri)]
+                        [earliest-deadline (+ (monotonic-ms) http1-fixture-timeout-ms)]
+                        [operation (http-send/nonblocking client request)]
+                        [latest-deadline (+ (monotonic-ms) http1-fixture-timeout-ms)])
+                   (net-operation-step! operation)
+                   (let ([deadline (net-operation-deadline-ms operation)])
+                     (and deadline
+                          (<= earliest-deadline deadline latest-deadline)
+                          (let ([watchdog (+ deadline (test-timeout 500))])
+                            ;; Release the 302 once the original request has published its deadline.
+                            (send-redirect!)
+                            (let await ([now (monotonic-ms)])
+                              (when (>= now watchdog)
+                                (error 'net-http-live-redirect-deadline "operation exceeded test deadline"))
+                              (case (net-operation-state operation)
+                                [(pending)
+                                 (and (equal? deadline (net-operation-deadline-ms operation))
+                                      (begin
+                                        (poll (net-operation-poll-targets operation) 10)
+                                        (net-operation-step! operation)
+                                        (await (monotonic-ms))))]
+                                [(failed)
+                                 (let ([received-ms (with-mutex redirect-lock redirect-received-ms)]
+                                       [condition (net-operation-condition operation)])
+                                   (and received-ms
+                                        (< received-ms deadline)
+                                        (<= deadline now)
+                                        (net-error? condition)
+                                        (eq? 'timeout (net-error-kind condition))))]
+                                [else #f])))))))
+               (lambda () (http-close client))))))))
 
 (mat net-http-live-proxy-transition
      ;; An active direct request keeps its transport when later requests switch to a proxy.
