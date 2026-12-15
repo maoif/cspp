@@ -38,9 +38,9 @@
         (start-test-socket-server fixture connections
           (lambda (client peer)
             (guard (failure [else (void)])
-              (call-with-tls-server context client 3000
+              (call-with-tls-server context client (test-timeout 3000)
                 (lambda (session)
-                  (let ([payload (tls-read session 32 3000)])
+                  (let ([payload (tls-read session 32 (test-timeout 3000))])
                     (when (bytevector? payload)
                       (tls-write-all session payload)))
                   (when (and (= connections 1) (not sni-files))

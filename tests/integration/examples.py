@@ -4,6 +4,7 @@
 Run from the repository root: python3 tests/integration/examples.py [http|core|crypto|benchmarks]
 Requires curl with HTTP/2 and openssl for the HTTP group. No public hosts are contacted.
 """
+import runpy
 import concurrent.futures
 import contextlib
 import csv
@@ -25,6 +26,8 @@ import threading
 import time
 import urllib.parse
 
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
+
 def summary(message):
     if os.environ.get('CSPP_EXAMPLE_TEST_VERBOSE'):
         print(message)
@@ -34,8 +37,8 @@ ROOT = Path(__file__).resolve().parents[2]
 os.chdir(ROOT)
 
 
-def run(*args, ok=True, **kwargs):
-    result = subprocess.run(args, capture_output=True, timeout=20, **kwargs)
+def run(*args, ok=True, timeout=20, **kwargs):
+    result = subprocess.run(args, capture_output=True, timeout=timeout * TIMEOUT_SCALE, **kwargs)
     if ok and result.returncode:
         raise AssertionError((args, result.returncode, result.stdout, result.stderr))
     return result
@@ -58,7 +61,7 @@ def server(script, directory, *args, with_process=False):
                                 f'--port={port}', *args], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
     try:
-        for _ in range(100):
+        for _ in range(100 * TIMEOUT_SCALE):
             if process.poll() is not None:
                 raise AssertionError(process.communicate())
             try:
@@ -73,7 +76,7 @@ def server(script, directory, *args, with_process=False):
         if process.poll() is None:
             process.send_signal(signal.SIGINT)
         try:
-            _, log = process.communicate(timeout=5)
+            _, log = process.communicate(timeout=5 * TIMEOUT_SCALE)
             assert b'file server closed' in log, log
         except subprocess.TimeoutExpired:
             process.kill()
@@ -105,8 +108,7 @@ def h2_request_body_errors():
                                      (b'', False), (b'', True)):
                 # Error case: unknown-length POSTs can crash or hang inside LWS 4.5.
                 # Reject both nonempty and empty DATA without stalling the listener.
-                with socket.create_connection(('127.0.0.1', port), 3) as connection:
-                    connection.settimeout(3)
+                with socket.create_connection(('127.0.0.1', port), 3 * TIMEOUT_SCALE) as connection:
                     authority = f'127.0.0.1:{port}'.encode()
                     headers = b'\x83\x86\x84\x01' + bytes([len(authority)]) + authority
                     connection.sendall(b'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n' + frame(4, 0, 0))
@@ -139,8 +141,8 @@ def h2_request_body_errors():
                         if terminal:
                             break
                 assert process.poll() is None, ('HTTP/2 request crashed the listener', process.returncode)
-                result = run('curl', '--noproxy', '*', '-sS', '--max-time', '3',
-                             '--http2-prior-knowledge', f'http://127.0.0.1:{port}/payload')
+                result = run('curl', '--noproxy', '*', '-sS', '--http2-prior-knowledge',
+                             f'http://127.0.0.1:{port}/payload', timeout=3)
                 assert result.stdout == b'listener-still-alive', result
 
 
@@ -154,12 +156,12 @@ def http_interrupt():
             # Error case: Ctrl-C during a response to a stalled reader must stop the server.
             with socket.socket() as connection:
                 connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-                connection.settimeout(5)
+                connection.settimeout(5 * TIMEOUT_SCALE)
                 connection.connect(('127.0.0.1', port))
                 connection.sendall(b'GET /large HTTP/1.1\r\nHost: localhost\r\n\r\n')
                 assert connection.recv(1), 'response never started'
                 process.send_signal(signal.SIGINT)
-                process.wait(timeout=3)
+                process.wait(timeout=3 * TIMEOUT_SCALE)
 
 
 def wget_errors():
@@ -206,7 +208,7 @@ def wget_options():
                 self.send_error(403)
                 return
             if self.path == '/slow':
-                time.sleep(2)
+                time.sleep(2 * TIMEOUT_SCALE)
             self.send_response(200)
             self.send_header('Content-Length', '7')
             self.end_headers()
@@ -244,10 +246,10 @@ def wget_options():
                 # Error case: a short total timeout must fail and preserve the output.
                 output.write_bytes(b'original')
                 result = example('examples/net/wget.ss', f'--uri={base}/slow',
-                                 f'--output={output}', '--timeout=1', ok=False)
+                                 f'--output={output}', f'--timeout={TIMEOUT_SCALE}', ok=False)
                 assert result.returncode != 0 and output.read_bytes() == b'original', result
                 example('examples/net/wget.ss', f'--uri={base}/slow', f'--output={output}',
-                        '--timeout=5')
+                        f'--timeout={5 * TIMEOUT_SCALE}')
                 assert output.read_bytes() == b'payload'
                 # Error case: zero timeout must fail before starting a request.
                 count = len(received)
@@ -257,7 +259,7 @@ def wget_options():
                 assert list(Path(name).iterdir()) == [output]
             finally:
                 listener.shutdown()
-                thread.join(5)
+                thread.join(5 * TIMEOUT_SCALE)
 
 
 def wget_progress():
@@ -281,7 +283,7 @@ def wget_progress():
                 self.end_headers()
                 self.wfile.write(payload)
                 self.wfile.flush()
-                assert release.wait(10), 'test never released the streaming response'
+                assert release.wait(10 * TIMEOUT_SCALE), 'test never released the streaming response'
                 self.wfile.write(payload)
 
             def log_message(self, *args):
@@ -302,7 +304,7 @@ def wget_progress():
                             else rb' [0-9]{1,2}% [1-9][0-9]*/131072 bytes')
                            + rb' +[0-9]*[1-9][0-9]*(?:\.[0-9]+)? (?:B|KiB|MiB|GiB)/s')
                 try:
-                    deadline = time.monotonic() + 8
+                    deadline = time.monotonic() + 8 * TIMEOUT_SCALE
                     while not re.search(pattern, captured):
                         remaining = deadline - time.monotonic()
                         assert remaining > 0, (mode, bytes(captured))
@@ -317,7 +319,7 @@ def wget_progress():
                     if mode == 'unknown':
                         assert b'(total unknown)' in captured, bytes(captured)
                     release.set()
-                    stdout, stderr = process.communicate(timeout=10)
+                    stdout, stderr = process.communicate(timeout=10 * TIMEOUT_SCALE)
                     captured.extend(stderr)
                     assert process.returncode == 0 and not stdout, bytes(captured)
                     assert b'100% 131072/131072 bytes' in captured, bytes(captured)
@@ -329,7 +331,7 @@ def wget_progress():
                         process.kill()
                         process.communicate()
                     listener.shutdown()
-                    thread.join(5)
+                    thread.join(5 * TIMEOUT_SCALE)
 
 
 def wget_speed():
@@ -346,7 +348,7 @@ def wget_speed():
             self.wfile.write(payload)
             self.wfile.flush()
             started.set()
-            assert release.wait(10), 'test never released the slow tail'
+            assert release.wait(10 * TIMEOUT_SCALE), 'test never released the slow tail'
             self.wfile.write(tail)
 
         def log_message(self, *args):
@@ -363,8 +365,8 @@ def wget_speed():
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             captured = bytearray()
             try:
-                assert started.wait(5)
-                deadline = time.monotonic() + 5
+                assert started.wait(5 * TIMEOUT_SCALE)
+                deadline = time.monotonic() + 5 * TIMEOUT_SCALE
                 while b'2048/2176 bytes' not in captured:
                     remaining = deadline - time.monotonic()
                     assert remaining > 0, bytes(captured)
@@ -375,7 +377,7 @@ def wget_speed():
                     captured.extend(chunk)
                 time.sleep(.3)
                 release.set()
-                stdout, stderr = process.communicate(timeout=10)
+                stdout, stderr = process.communicate(timeout=10 * TIMEOUT_SCALE)
                 captured.extend(stderr)
                 assert process.returncode == 0 and not stdout, bytes(captured)
                 speed = re.search(rb'100% 2176/2176 bytes +([0-9.]+) B/s', captured)
@@ -388,7 +390,7 @@ def wget_speed():
                     process.kill()
                     process.communicate()
                 listener.shutdown()
-                thread.join(5)
+                thread.join(5 * TIMEOUT_SCALE)
 
 
 def http_streaming():
@@ -421,7 +423,7 @@ def http_streaming():
                     elif self.path == '/pause':
                         self.wfile.write(body[:17])
                         self.wfile.flush()
-                        deadline = time.monotonic() + 3
+                        deadline = time.monotonic() + 3 * TIMEOUT_SCALE
                         while not marker.exists() and time.monotonic() < deadline:
                             time.sleep(.01)
                         assert marker.exists(), 'consumer waited for a full receive batch'
@@ -466,7 +468,7 @@ def http_streaming():
                 assert not failures, failures
             finally:
                 listener.shutdown()
-                thread.join(5)
+                thread.join(5 * TIMEOUT_SCALE)
 
 
 def h2_window():
@@ -480,7 +482,7 @@ def h2_window():
         try:
             connection, _ = listener.accept()
             with connection:
-                connection.settimeout(5)
+                connection.settimeout(5 * TIMEOUT_SCALE)
                 data = b''
                 while len(data) < 24:
                     chunk = connection.recv(24 - len(data))
@@ -510,7 +512,7 @@ def h2_window():
                         connection.sendall(frame(4, 1, 0, b'') +
                                            frame(1, 4, stream, b'\x88\x0f\x0d\x017') +
                                            frame(0, 0, stream, b'pay'))
-                        assert release.wait(10), 'HTTP/2 progress was not observed'
+                        assert release.wait(10 * TIMEOUT_SCALE), 'HTTP/2 progress was not observed'
                         connection.sendall(frame(0, 1, stream, b'load'))
                         # Keep HTTP/2 alive until the client closes, instead of racing response delivery.
                         try:
@@ -525,7 +527,7 @@ def h2_window():
     with socket.socket() as listener, tempfile.TemporaryDirectory(prefix='cspp-h2-window-') as name:
         listener.bind(('127.0.0.1', 0))
         listener.listen()
-        listener.settimeout(5)
+        listener.settimeout(5 * TIMEOUT_SCALE)
         thread = threading.Thread(target=serve, args=(listener,), daemon=True)
         thread.start()
         output = Path(name) / 'output'
@@ -536,7 +538,7 @@ def h2_window():
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         captured = bytearray()
         try:
-            deadline = time.monotonic() + 8
+            deadline = time.monotonic() + 8 * TIMEOUT_SCALE
             while b'43% 3/7 bytes' not in captured:
                 remaining = deadline - time.monotonic()
                 assert remaining > 0, bytes(captured)
@@ -547,7 +549,7 @@ def h2_window():
                 captured.extend(chunk)
             assert process.poll() is None and not output.exists()
             release.set()
-            stdout, stderr = process.communicate(timeout=10)
+            stdout, stderr = process.communicate(timeout=10 * TIMEOUT_SCALE)
             captured.extend(stderr)
             assert process.returncode == 0 and not stdout, bytes(captured)
             assert output.read_bytes() == b'payload'
@@ -557,7 +559,7 @@ def h2_window():
             if process.poll() is None:
                 process.kill()
                 process.communicate()
-            thread.join(6)
+            thread.join(6 * TIMEOUT_SCALE)
         assert not thread.is_alive() and not failures, failures
 
 
@@ -586,12 +588,12 @@ def http():
              [f'--cert={cert}', f'--key={key}'])]:
             with server('examples/net/' + script, directory, *tls) as port:
                 base = f'{scheme}://127.0.0.1:{port}'
-                curl = ['curl', '--noproxy', '*', '--max-time', '8', '-sS', proto]
+                curl = ['curl', '--noproxy', '*', '-sS', proto]
                 if tls:
                     curl += ['--cacert', str(cert)]
                 def get(path):
                     return run(*curl, '--path-as-is', '-w', '\n%{http_code}:%{http_version}',
-                               base + path).stdout
+                               base + path, timeout=8).stdout
                 response = get('/payload')
                 expected = b'2' if script != 'http-file-server.ss' else b'1.1'
                 assert response == data + b'\n200:' + expected, response[-80:]
@@ -605,9 +607,9 @@ def http():
                              '/escape', '/%2fetc/passwd']:
                     assert get(path).split(b'\n')[-1].startswith((b'400:', b'404:')), path
                 assert run(*curl, '-X', 'POST', '-H', 'Content-Length: 0',
-                           '-w', '%{http_code}', base + '/payload').stdout == b'405'
+                           '-w', '%{http_code}', base + '/payload', timeout=8).stdout == b'405'
                 assert run(*curl, '-X', 'POST', '-d', '', '-w', '%{http_code}',
-                           base + '/payload').stdout == b'405'
+                           base + '/payload', timeout=8).stdout == b'405'
                 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
                     assert all(x == response for x in executor.map(get, ['/payload'] * 8))
                 # Cancel an incomplete request, then verify the listener still serves traffic.
@@ -616,10 +618,10 @@ def http():
                 assert get('/payload') == response
                 if tls:
                     # Error case: an untrusted certificate must not be silently accepted.
-                    assert run('curl', '--noproxy', '*', '-sS', '--max-time', '3',
-                               base + '/payload', ok=False).returncode != 0
+                    assert run('curl', '--noproxy', '*', '-sS', base + '/payload',
+                               ok=False, timeout=3).returncode == 60
                     assert run(*curl, '--http1.1', '-w', '%{http_version}',
-                               base + '/payload').stdout == data + b'1.1'
+                               base + '/payload', timeout=8).stdout == data + b'1.1'
                 else:
                     output = directory / 'download'
                     output.unlink(missing_ok=True)
@@ -718,7 +720,7 @@ def crypto():
                 ['./cspp', '--script=examples/crypto/encrypt-file.ss', '--',
                  f'--mode={mode}', f'--input={source_path}', f'--output={output}'],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            deadline = time.monotonic() + 8
+            deadline = time.monotonic() + 8 * TIMEOUT_SCALE
             while process.poll() is None and time.monotonic() < deadline:
                 descriptors = Path(f'/proc/{process.pid}/fd').glob('*')
                 input_open = False
@@ -739,7 +741,7 @@ def crypto():
                 raise AssertionError((mode, 'input was not opened'))
             marker = b'created by another process'
             output.write_bytes(marker)
-            stdout, stderr = process.communicate(timeout=20)
+            stdout, stderr = process.communicate(timeout=20 * TIMEOUT_SCALE)
             assert process.returncode != 0, (mode, stdout, stderr)
             assert output.read_bytes() == marker, (mode, output.read_bytes())
         methods = ['sha256', 'md5']

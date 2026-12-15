@@ -35,7 +35,7 @@
               (lambda ()
                 (and
                  (call-with-ssh-session "127.0.0.1" port user ssh-session?)
-                 (call-with-ssh-session "127.0.0.1" port user 2000 ssh-session?)
+                 (call-with-ssh-session "127.0.0.1" port user (test-timeout 2000) ssh-session?)
                  (let ([session (ssh-open "127.0.0.1" port user)])
                    (dynamic-wind
                      void
@@ -135,7 +135,7 @@
              (lambda ()
                (ssh-error-message-contains?
                 "host key"
-                (lambda () (ssh-open "127.0.0.1" port user 2000))))))))
+                (lambda () (ssh-open "127.0.0.1" port user (test-timeout 2000)))))))))
      ;; `accept-new` is an explicit bypass that trusts an unknown server once
      ;; and records the host key in the configured known_hosts file.
      (mat-requires (ssh)
@@ -150,7 +150,7 @@
                 "HOME"
                 home
                 (lambda ()
-                  (let ([session (ssh-open-with-policy "127.0.0.1" port user 2000 'accept-new)])
+                  (let ([session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 2000) 'accept-new)])
                     (dynamic-wind
                       void
                       (lambda ()
@@ -166,7 +166,7 @@
            (mkdirs (path-build empty-home ".ssh"))
            (with-env "HOME" empty-home
              (lambda ()
-               (let ([session (ssh-open-with-policy "127.0.0.1" port user 2000 'insecure)])
+               (let ([session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 2000) 'insecure)])
                  (dynamic-wind
                    void
                    (lambda () (ssh-session? session))
@@ -238,7 +238,7 @@
              (let* ([known-hosts (string-append home "/.ssh/managed_hosts")]
                     [private-key (string-append home "/.ssh/id_ed25519")]
                     [public-key (string-append private-key ".pub")]
-                    [session (ssh-open-with-policy "127.0.0.1" port user 30000 'insecure)])
+                    [session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 30000) 'insecure)])
                (dynamic-wind
                  void
                  (lambda ()
@@ -520,7 +520,7 @@
           ;; Half-close stdin while preserving the channel's readable output streams.
           (ssh-send-eof! channel)
           (let loop ([chunks '()])
-            (let ([chunk (ssh-read channel 65536 2000)])
+            (let ([chunk (ssh-read channel 65536 (test-timeout 2000))])
               (if (eof-object? chunk)
                   (and (string=? (apply string-append (reverse chunks)) "input:eof-observed")
                        (= (ssh-channel-exit-status channel) 7))

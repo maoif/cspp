@@ -81,7 +81,7 @@
             (with-mutex lock
               (let wait ()
                 (unless reading?
-                  (unless (condition-wait ready lock (make-time 'time-duration 0 5))
+                  (unless (condition-wait ready lock (make-time 'time-duration 0 (test-timeout 5)))
                     (error 'net-http-fixture-early-exit "server did not accept the client"))
                   (wait))))
             #t)))
@@ -98,6 +98,8 @@
       (thunk)
       #f)))
 
+(define http1-fixture-timeout-ms (test-timeout 1500))
+
 (define call-with-http1-response
   (lambda (wire procedure)
     (mat-with-fixtures ([port (http1-fixture
@@ -109,7 +111,7 @@
         (dynamic-wind
           void
           (lambda ()
-            (http-set-timeout! client 1500)
+            (http-set-timeout! client http1-fixture-timeout-ms)
             (procedure client (format "http://127.0.0.1:~a/live" port)))
           (lambda () (http-close client)))))))
 
@@ -156,19 +158,19 @@
                           (put-bytevector output
                            (string->utf8 "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n"))
                           (flush-output-port output)
-                          (let wait ([remaining 3000])
+                          (let wait ([remaining (test-timeout 3000)])
                             (when (and (zero? (unbox phase)) (positive? remaining))
                               (milisleep 1) (wait (fx1- remaining))))
                           (when (= 1 (unbox phase))
                             (put-bytevector output (make-bytevector 16 120))
                             (flush-output-port output)
-                            (let wait ([remaining 3000])
+                            (let wait ([remaining (test-timeout 3000)])
                               (when (and (= 1 (unbox phase)) (positive? remaining))
                                 (milisleep 1) (wait (fx1- remaining)))))))])
            (let ()
              (define await-metric
                (lambda (index predicate)
-                 (let loop ([remaining 100])
+                 (let loop ([remaining (test-timeout 100)])
                    (cond
                     [(predicate (vector-ref (lws-context-pool-metrics context) index)) #t]
                     [(zero? remaining) #f]
@@ -238,7 +240,7 @@
              (dynamic-wind
                void
                (lambda ()
-                 (http-set-timeout! client 1000)
+                 (http-set-timeout! client (test-timeout 1000))
                  (and (guard (condition [else (eq? failure condition)])
                         (http-send client
                          (make-http-request 'post (format "http://127.0.0.1:~a/source" port)
@@ -399,7 +401,7 @@
              (set! worker (fork-thread (lambda ()
                                         (guard (condition [else (void)])
                                           (http-serve-loop server)))))
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (and (guard (condition
                           [else (and (net-error? condition)
                                      (eq? 'redirect-limit (net-error-kind condition)))])
@@ -422,7 +424,7 @@
 
 (define wait-for-reactor-commands
   (lambda (reactor)
-    (let loop ([remaining 200])
+    (let loop ([remaining (test-timeout 200)])
       (cond
        [(zero? (vector-ref (lws-reactor-pool-metrics reactor) 1)) #t]
        [(zero? remaining) #f]
@@ -644,7 +646,7 @@
                       (dynamic-wind
                         void
                         (lambda ()
-                          (http-set-timeout! client 1000)
+                          (http-set-timeout! client (test-timeout 1000))
                           (and (= 204 (http-response-status (http-get client uri)))
                                (= 204 (http-response-status (http-get client uri)))))
                         (lambda () (http-close client)))))

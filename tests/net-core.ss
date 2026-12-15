@@ -311,7 +311,7 @@
            (let* ([port (socket-address-port (socket-local-address listener))]
                   [operation
                    (socket-connect/nonblocking
-                    client (make-socket-address 'inet "127.0.0.1" port) 1000)])
+                    client (make-socket-address 'inet "127.0.0.1" port) (test-timeout 1000))])
              (net-operation-step! operation)
              (and (net-operation? operation)
                   (case (net-operation-state operation)
@@ -321,7 +321,8 @@
                        (and (equal? '(write) (poll-target-events target))
                             (memq 'write
                                   (poll-target-ready-events
-                                   (car (poll (list target) 1000))))
+                                   (car (poll (list target)
+                                              (net-operation-remaining-timeout-ms operation)))))
                             (begin (net-operation-step! operation) #t)))]
                     [else #f])
                   (eq? 'completed (net-operation-state operation))
@@ -334,7 +335,7 @@
      (let ([client (open-socket 'inet 'stream)])
        (let ([operation
               (socket-connect/nonblocking
-               client (make-socket-address 'inet "127.0.0.1" 9) 100)])
+               client (make-socket-address 'inet "127.0.0.1" 9) (test-timeout 100))])
          (and (net-operation? operation)
               (eq? 'pending (net-operation-state operation))
               (begin (net-operation-cancel! operation) #t)
@@ -352,14 +353,15 @@
              (lambda ()
                (let ([operation
                       (socket-connect/nonblocking
-                       client (make-socket-address 'inet "127.0.0.1" port) 1000)])
+                       client (make-socket-address 'inet "127.0.0.1" port) (test-timeout 1000))])
                  (net-operation-step! operation)
                  (case (net-operation-state operation)
                    [(pending)
                     (let* ([target (car (net-operation-poll-targets operation))]
                            [ready-events
                             (poll-target-ready-events
-                             (car (poll (list target) 1000)))])
+                             (car (poll (list target)
+                                        (net-operation-remaining-timeout-ms operation))))])
                       (net-operation-step! operation)
                       (and (memq 'write ready-events)
                            (or (memq 'error ready-events) (memq 'hup ready-events))
@@ -393,7 +395,7 @@
               [port (socket-address-port (socket-local-address server))]
               [client (open-socket 'inet 'stream)])
          (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-         (let ([after (poll (list target) 100)])
+         (let ([after (poll (list target) (test-timeout 100))])
            (close-socket client)
            (close-socket server)
            (and (null? (poll-target-ready-events (car before)))
@@ -417,7 +419,7 @@
                     (milisleep 50)
                     (collect)
                     (socket-send-to sender #vu8(1) address)))))
-             (let ([ready (poll (list (make-poll-target receiver '(read))) 1000)])
+             (let ([ready (poll (list (make-poll-target receiver '(read))) (test-timeout 1000))])
                (thread-join worker)
                (and (not failure)
                     (not (not (memq 'read (poll-target-ready-events (car ready)))))))))
@@ -444,10 +446,11 @@
          (lambda () (close-socket listener))))
 
      (let* ([started-ms (current-monotonic-ms)]
-            [deadline-ms (+ started-ms 30)])
+            [deadline-ms (+ started-ms (test-timeout 30))])
        (and (null? (poll-until '() deadline-ms))
             (let ([elapsed-ms (- (current-monotonic-ms) started-ms)])
-              (and (>= elapsed-ms 20) (< elapsed-ms 2000)))))
+              (and (>= elapsed-ms (test-timeout 20))
+                   (< elapsed-ms (test-timeout 2000))))))
 
      (let ([socket (open-socket 'inet 'stream)])
        (let ([descriptor (socket-fd socket)])
@@ -562,7 +565,7 @@
                  [buf (make-bytevector 8 0)])
              (socket-set-blocking! client #f)
              (let ([idle (tls-read/nonblocking session 8)]
-                   [write-ready (poll (list (make-poll-target client '(write))) 100)])
+                   [write-ready (poll (list (make-poll-target client '(write))) (test-timeout 100))])
                (let ([sent (tls-write/nonblocking session (string->utf8 "nb"))]
                      [read-target (make-poll-target client '(read))])
                  (let loop ([attempt 8])
@@ -575,7 +578,7 @@
                                (close-socket client)
                                #f)
                              (begin
-                               (poll (list read-target) 100)
+                               (poll (list read-target) (test-timeout 100))
                                (loop (fx1- attempt))))
                          (begin
                            (close-tls-session session)
@@ -634,7 +637,7 @@
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (set! session (tls-connect ctx client "localhost"))
-               (let loop ([attempt 500])
+               (let loop ([attempt (test-timeout 500)])
                  (when (fx= attempt 0)
                    (error 'net-tls-write-all-readiness
                           "TLS writes did not reach backpressure"))
@@ -826,7 +829,7 @@
                ;; A required OCSP policy rejects a server that sends no staple.
                (tls-error-message-contains?
                 "required stapled OCSP response is missing"
-                (lambda () (tls-connect ctx client "localhost" 3000))))
+                (lambda () (tls-connect ctx client "localhost" (test-timeout 3000)))))
              (lambda ()
                (close-tls-context ctx)
                (close-socket client)))))))
@@ -852,12 +855,12 @@
                      (lambda ()
                        (socket-connect!
                         client (make-socket-address 'inet "127.0.0.1" port))
-                       (let ([session (tls-connect ctx client "localhost" 3000)])
+                       (let ([session (tls-connect ctx client "localhost" (test-timeout 3000))])
                          (dynamic-wind
                            void
                            (lambda ()
                              (tls-write-all session (string->utf8 "resume"))
-                             (unless (equal? (tls-read session 32 3000)
+                             (unless (equal? (tls-read session 32 (test-timeout 3000))
                                              (string->utf8 "resume"))
                                (error 'net-tls-session-resumption "echo mismatch"))
                              (if (fx= i 0)
@@ -890,13 +893,13 @@
                (tls-context-load-ca-file! ctx (car sni-files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (let ([session (tls-connect ctx client "localhost" 3000)])
+               (let ([session (tls-connect ctx client "localhost" (test-timeout 3000))])
                  (dynamic-wind
                    void
                    (lambda ()
                      (set! peer-cert (tls-peer-certificate session))
                      (tls-write-all session (string->utf8 "sni"))
-                     (and (equal? (tls-read session 32 3000) (string->utf8 "sni"))
+                     (and (equal? (tls-read session 32 (test-timeout 3000)) (string->utf8 "sni"))
                           (string=? (selected-name) "localhost")
                           (equal? (certificate-fingerprint peer-cert)
                                   (certificate-fingerprint expected))))

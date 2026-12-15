@@ -3,7 +3,7 @@
 
 (define read-ftp-test-port
   (lambda (output)
-    (let ([deadline (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 5))])
+    (let ([deadline (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 (test-timeout 5)))])
       (let read-digit ([port 0] [digits 0])
         (let wait ()
           (when (time>=? (current-time 'time-monotonic) deadline)
@@ -36,7 +36,7 @@
                (guard (failure
                        [else
                         (let ([status (guard (problem [(system-timeout-error? problem) #f])
-                                        (process-wait/timeout child 20))])
+                                        (process-wait/timeout child (test-timeout 20)))])
                           (if status
                               (error 'ftp-test-server "FTP helper exited before announcing readiness"
                                      status (get-string-all errors))
@@ -48,7 +48,7 @@
                 (put-bytevector input (string->utf8 "stop\n"))
                 (flush-output-port input))
               (close-port input)
-              (let* ([status (process-wait/timeout child 5000)]
+              (let* ([status (process-wait/timeout child (test-timeout 5000))]
                      [remaining (get-u8 output)]
                      [diagnostic (get-string-all errors)])
                 (unless (and (process-exit-success? status)

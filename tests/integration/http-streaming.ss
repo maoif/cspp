@@ -2,6 +2,8 @@
         (cspp net)
         (cspp net http))
 
+(load "tests/test-timeout.ss")
+
 ;; The Python fixture supplies URI, output, and a first-chunk acknowledgement path.
 (let* ([arguments (command-line-arguments)]
        [client (http-open)]
@@ -11,7 +13,7 @@
   (dynamic-wind
     void
     (lambda ()
-      (http-set-timeout! client 5000)
+      (http-set-timeout! client (test-timeout 5000))
       (let ([response
              (net-operation-wait
               (http-send/nonblocking

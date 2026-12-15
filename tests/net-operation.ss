@@ -46,7 +46,7 @@
      ;; The wait path blocks in poll until the operation's absolute deadline.
      (let* ([steps 0]
             [started-ms (current-monotonic-ms)]
-            [deadline-ms (+ started-ms 30)]
+            [deadline-ms (+ started-ms (test-timeout 30))]
             [operation
              (make-net-operation
               'timeout
@@ -59,7 +59,8 @@
        (and (eq? 'timeout-wakeup (net-operation-wait operation))
             (fx= steps 2)
             (let ([elapsed-ms (- (current-monotonic-ms) started-ms)])
-              (and (>= elapsed-ms 20) (< elapsed-ms 2000)))))
+              (and (>= elapsed-ms (test-timeout 20))
+                   (< elapsed-ms (test-timeout 2000))))))
 
      ;; A poll condition fails the operation and runs cleanup exactly once.
      (let* ([events (list 'read)]

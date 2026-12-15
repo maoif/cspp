@@ -172,6 +172,7 @@ static void command(const char *line) {
 int main(int argc, char **argv) {
   struct lws_context_creation_info info;
   struct lws_context *context;
+  lws_retry_bo_t keepalive = {.secs_since_valid_ping = 2};
   struct lws_protocols protocols[] = {
     {"fixture", callback, sizeof(fixture_stream), 4096, 0, NULL, 0},
     {NULL, NULL, 0, 0, 0, NULL, 0}
@@ -179,11 +180,14 @@ int main(int argc, char **argv) {
   struct timespec started, now;
   char commands[128];
   size_t used = 0;
-  int port, maximum_streams;
-  if (argc != 3 && argc != 5) return 2;
+  int port, maximum_streams, timeout_seconds;
+  if (argc != 4 && argc != 6) return 2;
   port = atoi(argv[1]);
   maximum_streams = atoi(argv[2]);
-  if (port < 0 || port > 65535 || maximum_streams < 1 || maximum_streams > 64) return 2;
+  timeout_seconds = atoi(argv[3]);
+  if (port < 0 || port > 65535 || maximum_streams < 1 || maximum_streams > 64 ||
+      timeout_seconds <= keepalive.secs_since_valid_ping || timeout_seconds > UINT16_MAX)
+    return 2;
   lws_set_log_level(LLL_ERR | LLL_WARN | LLL_NOTICE | LLL_INFO, fixture_log);
   memset(&info, 0, sizeof(info));
   info.port = port;
@@ -191,10 +195,15 @@ int main(int argc, char **argv) {
   info.vhost_name = "fixture";
   info.protocols = protocols;
   info.alpn = "h2,http/1.1";
+  /* Keep held streams alive past the client's request deadline. Older LWS
+   * peers close connections after five idle seconds. */
+  keepalive.secs_since_valid_hangup = (uint16_t)timeout_seconds;
+  info.keepalive_timeout = timeout_seconds;
+  info.retry_and_idle_policy = &keepalive;
   info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_NO_LWS_SYSTEM_STATES;
-  if (argc == 5) {
-    info.ssl_cert_filepath = argv[3];
-    info.ssl_private_key_filepath = argv[4];
+  if (argc == 6) {
+    info.ssl_cert_filepath = argv[4];
+    info.ssl_private_key_filepath = argv[5];
   } else {
     info.options |= LWS_SERVER_OPTION_H2_PRIOR_KNOWLEDGE;
   }
@@ -236,7 +245,7 @@ int main(int argc, char **argv) {
       } else if (errno != EAGAIN && errno != EINTR) break;
     }
     clock_gettime(CLOCK_MONOTONIC, &now);
-    if (now.tv_sec - started.tv_sec >= 20) break;
+    if (now.tv_sec - started.tv_sec >= timeout_seconds) break;
   }
   lws_context_destroy(context);
   return 0;

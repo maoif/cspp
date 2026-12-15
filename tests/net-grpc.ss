@@ -160,7 +160,7 @@
                    "/cspp.test.Echo/ServerStream"
                    "watch"
                    '()
-                   2000)])
+                   (test-timeout 2000))])
       (let ([ok?
              (let ([m1 (grpc-stream-recv stream)]
                    [m2 (grpc-stream-recv stream)]
@@ -178,7 +178,7 @@
                    client
                    "/cspp.test.Echo/ClientStream"
                    '()
-                   2000)])
+                   (test-timeout 2000))])
       (let ([ok?
              (begin
                (grpc-stream-send stream "3")
@@ -198,7 +198,7 @@
                    client
                    "/cspp.test.Echo/Bidi"
                    '()
-                   2000)])
+                   (test-timeout 2000))])
       (let ([ok?
              (begin
                (grpc-stream-send stream "one")
@@ -224,7 +224,7 @@
                       "/cspp.test.Echo/ServerStream"
                       "watch"
                       '()
-                      2000)))])
+                      (test-timeout 2000))))])
       (let ([ok?
              (let ([m1 (grpc-stream-recv stream)]
                    [m2 (grpc-stream-recv stream)]
@@ -244,7 +244,7 @@
                       client
                       "/cspp.test.Echo/ClientStream"
                       '()
-                      2000)))])
+                      (test-timeout 2000))))])
       (let ([ok?
              (begin
                (grpc-stream-send stream "13")
@@ -265,7 +265,7 @@
                       client
                       "/cspp.test.Echo/Bidi"
                       '()
-                      2000)))])
+                      (test-timeout 2000))))])
       (let ([ok?
              (begin
                (grpc-stream-send stream "left")
@@ -384,7 +384,7 @@
                        client
                        "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
                        '()
-                       2000)])
+                       (test-timeout 2000))])
                  (grpc-stream-send
                   stream
                   (protobuf-encode-message (list (list 4 'string "cspp.test.Root"))))
@@ -433,7 +433,7 @@
                                        "/cspp.test.Echo/Unary"
                                        "hello grpc"
                                        '(("x-mode" . "blocking"))
-                                       2000)])
+                                       (test-timeout 2000))])
                   (and
                    (grpc-response? resp)
                    (= (grpc-status-code resp) 0)
@@ -445,7 +445,7 @@
                              "/cspp.test.Echo/Unary"
                              #vu8(1 2 3 4)
                              '(("x-mode" . "nonblocking"))
-                             2000)])
+                             (test-timeout 2000))])
                   (and
                    (grpc-response? resp)
                    (= (grpc-status-code resp) 0)
@@ -454,7 +454,7 @@
                 (let ([resp
                        (grpc-call
                         client "/cspp.test.Echo/Unary" "compressed"
-                        (make-grpc-call-options '(("x-mode" . "gzip")) 2000 'gzip))])
+                        (make-grpc-call-options '(("x-mode" . "gzip")) (test-timeout 2000) 'gzip))])
                   (and
                    (equal? (utf8->string (grpc-response-payload resp)) "compressed")
                    (equal? (grpc-metadata-ref resp "grpc-encoding") "gzip")))
@@ -462,7 +462,7 @@
                                        "/cspp.test.Echo/Missing"
                                        #f
                                        '()
-                                       2000)])
+                                       (test-timeout 2000))])
                   (and
                    (grpc-response? resp)
                    (= (grpc-status-code resp) 12)
@@ -571,20 +571,20 @@
                     "/cspp.test.Echo/UnarySlow"
                     "slow"
                     '()
-                    500))
+                    (test-timeout 500)))
               (eq? (grpc-cancel-pending! client) client)
               (let ([resp (grpc-call
                            client
                            "/cspp.test.Echo/UnarySlow"
                            "fast"
                            '()
-                           500)])
+                           (test-timeout 500))])
                 (and (grpc-response? resp)
                      (equal? (utf8->string (grpc-response-payload resp)) "fast")))
               (let ([slow (grpc-call/nonblocking
-                           client "/cspp.test.Echo/UnarySlow" "slow" '() 500)]
+                           client "/cspp.test.Echo/UnarySlow" "slow" '() (test-timeout 500))]
                     [fast (grpc-call/nonblocking
-                           client "/cspp.test.Echo/UnarySlow" "fast" '() 500)])
+                           client "/cspp.test.Echo/UnarySlow" "fast" '() (test-timeout 500))])
                 (and (net-operation? slow)
                      (net-operation? fast)
                      (let ([slow-response (net-operation-wait slow)]
@@ -597,7 +597,7 @@
                              client
                              "/cspp.test.Echo/ClientStream"
                              '()
-                             5000)])
+                             (test-timeout 5000))])
                 (let ([ok-stream?
                        (and
                         (grpc-stream? stream)
@@ -620,7 +620,7 @@
                              "/cspp.test.Echo/ServerStream"
                              "watch"
                              '()
-                             5000)])
+                             (test-timeout 5000))])
                 (let ([ok-stream?
                        (and
                         (grpc-net-error-message?
@@ -647,14 +647,14 @@
                          "/cspp.test.Echo/ServerStream"
                          "x"
                          '()
-                         100))
+                         (test-timeout 100)))
                    (eq? (grpc-cancel-pending! client) client)
                    (net-operation? (grpc-call/server-stream/nonblocking
                                     client
                                     "/cspp.test.Echo/ServerStream"
-                                    "x" '() 100))
+                                    "x" '() (test-timeout 100)))
                    (net-operation? (grpc-call/bidi-stream/nonblocking
-                                    client "/cspp.test.Echo/Bidi" '() 100))
+                                    client "/cspp.test.Echo/Bidi" '() (test-timeout 100)))
                    (eq? (grpc-cancel-pending! client) client)))
                 (lambda ()
                   (guard (c [else #f])
@@ -669,7 +669,7 @@
                          "/cspp.test.Echo/ServerStream"
                          "x"
                          '()
-                         100))
+                         (test-timeout 100)))
                    (eq? (grpc-close-channel client) client)
                    (grpc-net-error-message?
                     "gRPC channel is closed"
@@ -678,7 +678,7 @@
                                  "/cspp.test.Echo/Unary"
                                  "x"
                                  '()
-                                 100)))))
+                                 (test-timeout 100))))))
                 (lambda ()
                   (guard (c [else #f])
                     (grpc-close-channel client))))))))))
@@ -709,7 +709,7 @@
                                "/cspp.test.Echo/UnaryMany"
                                (number->string i)
                                '()
-                               5000)
+                               (test-timeout 5000))
                               out))))])
                  (for-each net-operation-step! operation*)
                  (let* ([fd*
@@ -782,7 +782,7 @@
               (lambda (request)
                 (grpc-response (grpc-request-payload request)))))
            (lambda (server client)
-             (let ([response (grpc-call client "/cspp.test.Echo/Unary" "tls-ok" '() 3000)])
+             (let ([response (grpc-call client "/cspp.test.Echo/Unary" "tls-ok" '() (test-timeout 3000))])
                (and (grpc-response? response)
                     (= (grpc-status-code response) 0)
                     (equal? (utf8->string (grpc-response-payload response)) "tls-ok"))))))))
@@ -800,7 +800,7 @@
                 (grpc-response (grpc-request-payload request)))))
            (lambda (server client)
              (let ([response
-                    (grpc-call client "/cspp.test.Echo/MutualTLS" "mtls-ok" '() 3000)])
+                    (grpc-call client "/cspp.test.Echo/MutualTLS" "mtls-ok" '() (test-timeout 3000))])
                (and (grpc-response? response)
                     (= (grpc-status-code response) 0)
                     (equal? (utf8->string (grpc-response-payload response))

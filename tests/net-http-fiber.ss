@@ -131,7 +131,7 @@
                  'slow-callback
                  (lambda ()
                    (abox-set! started #t)
-                   (let loop ([remaining 500])
+                   (let loop ([remaining (test-timeout 500)])
                      (unless (unabox released)
                        (if (fxzero? remaining)
                            (abox-set! timed-out #t)
@@ -157,7 +157,7 @@
             (when (fxzero? (vector-ref (net-operation-event-pool-metrics) 1))
               (fiber-yield)
               (wait)))))
-       (let wait ([remaining 500])
+       (let wait ([remaining (test-timeout 500)])
          (let ([metrics (net-operation-event-pool-metrics)])
            (cond
             [(and (fxzero? (vector-ref metrics 0)) (fxzero? (vector-ref metrics 1)))
@@ -175,7 +175,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (http-register-handler! server 'get "/fiber"
                (lambda (request) (make-http-response 200 "OK" '() "fiber-ok" '() 'h1)))
              (set! server-thread (fork-thread (lambda () (http-serve server))))
@@ -203,8 +203,8 @@
                 (tls-context-set-verify! tls #t)
                 (http-client-version-set! http1 'http/1.1)
                 (http-client-version-set! http2 'h2)
-                (http-set-timeout! http1 2000)
-                (http-set-timeout! http2 2000)
+                (http-set-timeout! http1 (test-timeout 2000))
+                (http-set-timeout! http2 (test-timeout 2000))
                 (for-all
                  (lambda (round)
                    (and
@@ -252,7 +252,7 @@
              void
              (lambda ()
                (http-client-version-set! client 'h2)
-               (http-set-timeout! client 3000)
+               (http-set-timeout! client (test-timeout 3000))
                (let ([operation
                       (http-send/nonblocking client
                         (make-http-request 'get
@@ -262,10 +262,10 @@
                     (let ([results (make-channel)]
                           [registration-deadline
                            (add-duration (current-time 'time-monotonic)
-                                         (make-time 'time-duration 0 2))])
+                                         (make-time 'time-duration 0 (test-timeout 2)))])
                       (spawn-fiber
                        (lambda ()
-                         (fiber-milisleep 8000)
+                         (fiber-milisleep (test-timeout 8000))
                          (error 'fiber-http "interruption did not resume the waiter")))
                       (spawn-fiber
                        (lambda ()

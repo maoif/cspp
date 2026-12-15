@@ -81,7 +81,7 @@
      (mat optional-net-ftp-operation
        (mat-requires (curl)
          (with-ftp-test-server (root port)
-           (let ([session (ftp-open "127.0.0.1" port #f 2000)])
+           (let ([session (ftp-open "127.0.0.1" port #f (test-timeout 2000))])
              (dynamic-wind
                void
                (lambda ()
@@ -93,13 +93,13 @@
          (with-ftp-test-server (root port)
            (call-with-ftp-session
                 (format "ftp://127.0.0.1:~a/" port)
-                2000
+                (test-timeout 2000)
                 ftp-session?))
          (with-ftp-test-server (root port)
            (call-with-ftp-session
                 "127.0.0.1"
                 port
-                2000
+                (test-timeout 2000)
                 ftp-session?))
          (mat-with-fixtures ([port (stalled-test-socket-server)])
            (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port) (test-timeout 50))])
@@ -168,7 +168,7 @@
         (ftp-error-message-contains?
          "port must be between 0 and 65535"
          (lambda ()
-           (ftp-open "127.0.0.1" -1 #f 1000)))
+           (ftp-open "127.0.0.1" -1 #f (test-timeout 1000))))
         (ftp-error-message-contains?
          "port must be between 0 and 65535"
          (lambda ()
@@ -644,7 +644,8 @@
      (mat-with-fixtures ([root (ftp-startup-test-root)])
        (let-values ([(input output errors pid)
                      (open-process-ports
-                      (string-append "timeout 5s ../cspp --script=net-ftp-startup-process.ss "
+                      (format "timeout ~as ../cspp --script=net-ftp-startup-process.ss ~a"
+                        (test-timeout 5)
                         (mat-shell-quote (path-build root "server")))
                       (buffer-mode block) (native-transcoder))])
          (dynamic-wind

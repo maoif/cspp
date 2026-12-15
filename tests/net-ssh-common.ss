@@ -10,7 +10,7 @@
 
 (define wait-for-ready-server
   (lambda (host port)
-    (let loop ([attempt 50])
+    (let loop ([attempt (test-timeout 50)])
       (if (fx= attempt 0)
           (errorf 'wait-for-ready-server "server did not start on ~a:~a" host port)
           (guard (c [else
@@ -26,7 +26,7 @@
 
 (define wait-for-result
   (lambda (thunk)
-    (let loop ([attempt 40])
+    (let loop ([attempt (test-timeout 40)])
       (let ([x (thunk)])
         (cond
          [(net-would-block? x)
@@ -48,7 +48,7 @@
 
 (define complete-sftp-write-all-nonblocking
   (lambda (file bv start stop)
-    (let loop ([i start] [attempt 80])
+    (let loop ([i start] [attempt (test-timeout 80)])
       (cond
        [(fx= i stop)
         (fx- stop start)]
@@ -162,7 +162,7 @@
         (mat-fixture-cleanup! fixture
           (lambda ()
             (process-terminate child)
-            (unless (process-wait/timeout child 3000)
+            (unless (process-wait/timeout child (test-timeout 3000))
               (error 'ssh-test-server "sshd failed to stop"))))
         (guard (failure [else
                          (error 'ssh-test-server "sshd failed to start"
@@ -301,10 +301,10 @@
         (lambda ()
           (and (timeout?
                 (lambda ()
-                  (ssh-read channel-1 4 50)))
+                  (ssh-read channel-1 4 (test-timeout 50))))
                (timeout?
                 (lambda ()
-                  (ssh-read! channel-2 buf 1 6 50)))))
+                  (ssh-read! channel-2 buf 1 6 (test-timeout 50))))))
         (lambda ()
           (ssh-close-channel channel-1)
           (ssh-close-channel channel-2))))))
@@ -328,14 +328,14 @@
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-open-channel session 50)))))
+           (ssh-open-channel session (test-timeout 50))))))
      (timeout?
       (lambda ()
         (with-suspended-ssh-session-child
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (call-with-ssh-channel session 50 ssh-channel?)))))
+           (call-with-ssh-channel session (test-timeout 50) ssh-channel?)))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
          void
@@ -346,7 +346,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-request-pty! channel 50))))))
+                 (ssh-request-pty! channel (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
@@ -358,7 +358,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-exec channel "printf late" 50))))))
+                 (ssh-exec channel "printf late" (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
@@ -370,7 +370,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-shell channel 50))))))
+                 (ssh-shell channel (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (timeout?
       (lambda ()
@@ -378,14 +378,14 @@
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-exec session "printf late" 50)))))
+           (ssh-exec session "printf late" (test-timeout 50))))))
      (timeout?
       (lambda ()
         (with-suspended-ssh-session-child
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-shell session 50))))))))
+           (ssh-shell session (test-timeout 50)))))))))
 
 (define ssh-test-port-wrappers
   (lambda (session)
@@ -667,7 +667,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-read file 16 50))))))
+                   (sftp-read file 16 (test-timeout 50)))))))
            (lambda () (sftp-close-file file))))
        (let ([file (sftp-open-file sftp read-path-2 'read)]
              [buf (make-bytevector 32 0)])
@@ -680,7 +680,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-read! file buf 2 18 50))))))
+                   (sftp-read! file buf 2 18 (test-timeout 50)))))))
            (lambda () (sftp-close-file file))))
        (let ([file (sftp-open-file sftp write-path '(write create truncate))]
              [payload (make-bytevector (* 1024 1024) 65)])
@@ -693,7 +693,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-write-all file payload 0 (bytevector-length payload) 50))))))
+                   (sftp-write-all file payload 0 (bytevector-length payload) (test-timeout 50)))))))
             (lambda () (sftp-close-file file))))))))
 
 (define run-net-sftp-test

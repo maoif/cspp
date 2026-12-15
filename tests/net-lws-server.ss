@@ -13,7 +13,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (let ([operation (http-send/nonblocking client
                                 (make-http-request 'get (format "http://127.0.0.1:~a/" port)))])
                (set! connection (http-accept server))
@@ -39,7 +39,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (let ([operation (http-send/nonblocking client
                                 (make-http-request 'get (format "http://127.0.0.1:~a/" port)))])
                (set! connection (http-accept server))
@@ -66,12 +66,13 @@
     (let ([socket (open-socket 'inet 'stream)])
       (guard (condition [else (close-socket socket) (raise condition)])
         (net-operation-wait
-         (socket-connect/nonblocking socket (make-socket-address 'inet "127.0.0.1" port) 1000))
+         (socket-connect/nonblocking socket (make-socket-address 'inet "127.0.0.1" port)
+           (test-timeout 1000)))
         socket))))
 
 (define server-test-receive-until
   (lambda (socket marker)
-    (let loop ([text ""] [remaining 3000])
+    (let loop ([text ""] [remaining (test-timeout 3000)])
       (cond
        [(string-contains? text marker) text]
        [(fxzero? remaining) (error 'server-test-receive-until "response timed out" text)]
@@ -98,7 +99,7 @@
            void
            (lambda ()
              (http-client-version-set! client 'h2)
-             (http-set-timeout! client 200)
+             (http-set-timeout! client (test-timeout 200))
              (guard (condition [(condition? condition) #t] [else #f])
                (http-send client
                           (make-http-request 'get
@@ -144,7 +145,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1500)
+             (http-set-timeout! client (test-timeout 1500))
              (http-register-handler! server "/raised" (lambda (request) (error 'handler "failed")))
              (http-register-handler! server "/invalid" (lambda (request) #f))
              (http-register-handler! server "/ok"
@@ -188,7 +189,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1500)
+             (http-set-timeout! client (test-timeout 1500))
              (server-test-send partial "GET /incomplete HTTP/1.1\r\nHost:")
              (http-register-handler! server "/ready"
                (lambda (request) (make-http-response 200 "OK" '() "ready" '() 'h1)))
@@ -229,7 +230,7 @@
            (lambda ()
              (server-test-send socket
                "POST /chunks HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
-             (let loop ([remaining 1500])
+             (let loop ([remaining (test-timeout 1500)])
                (let ([answer (socket-recv/nonblocking socket 1024)])
                  (cond
                   [(eof-object? answer) (not (http-accept/nonblocking server))]
@@ -250,7 +251,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (http-register-handler! server "/stream"
                (lambda (request)
                  (make-http-response 200 "OK" '()
@@ -295,13 +296,13 @@
              void
              (lambda ()
                (http-client-version-set! client 'h2)
-               (http-set-timeout! client 3000)
+               (http-set-timeout! client (test-timeout 3000))
                (let ([operations
                       (map (lambda (path)
                              (http-send/nonblocking client
                                (make-http-request 'get (format "https://127.0.0.1:~a/~a" port path)) #f))
                            '("first" "second"))])
-                 (let loop ([connections '()] [remaining 2500])
+                 (let loop ([connections '()] [remaining (test-timeout 2500)])
                    (for-each (lambda (operation)
                                (if (eq? (net-operation-state operation) 'pending)
                                    (net-operation-step! operation)
@@ -343,7 +344,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (set! worker
                (fork-thread
                 (lambda ()
@@ -510,7 +511,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (http-register-handler!
               server 'get "/headers"
               (lambda (request)

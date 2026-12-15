@@ -9,7 +9,7 @@
 
 (define wait-until
   (lambda (predicate)
-    (let loop ([remaining 200])
+    (let loop ([remaining (test-timeout 200)])
       (cond
        [(predicate) #t]
        [(zero? remaining) #f]
@@ -113,7 +113,7 @@
                                 (milisleep 10)
                                 (collect)
                                 (lws-context-wakeup context)))]
-                     [ready (service context 1000)])
+                     [ready (service context (test-timeout 1000))])
                 (thread-join worker)
       (and (positive? ready)
                      (null? (poll-target-ready-events
