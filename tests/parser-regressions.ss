@@ -115,7 +115,7 @@
 
      (let* ([workers 8] [mutex (make-mutex)] [ready (make-condition)]
             [done (make-condition)]
-            [deadline (add-duration (current-time) (make-time 'time-duration 0 30))]
+            [deadline (add-duration (current-time) (make-time 'time-duration 0 (test-timeout 30)))]
             [arrived 0] [finished 0] [errors '()]
             [text-parser
              (<~ (<~> (<some> <letter>)

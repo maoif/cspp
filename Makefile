@@ -1,5 +1,23 @@
 .DEFAULT_GOAL := all
 
+include tests/test-fixtures.mk
+include tests/test-files.mk
+
+NATIVE_OPTIONS_FILE := .cspp-native-options.mk
+ROOT_GOAL := $(or $(MAKECMDGOALS),all)
+READ_ONLY_ROOT_GOALS := dump print-build-options check-install-prefix
+
+ifeq ($(or $(filter 1,$(TEST_FIXTURES_LOCKED)),$(filter $(READ_ONLY_ROOT_GOALS),$(ROOT_GOAL))),)
+.PHONY: $(ROOT_GOAL)
+$(ROOT_GOAL):
+	+@$(lock-test-fixtures); \
+	$(call run-locked-goal,$@)
+else ifneq ($(filter test test-non-net,$(ROOT_GOAL)),)
+.PHONY: test test-non-net
+test test-non-net:
+	@$(MAKE) --no-print-directory -C tests $@
+else
+
 CSPP_BUILD_SCRIPT_SIGNATURE := $(shell cksum tools/build-library.ss tools/compiler-options.ss tools/print-library-version.ss)
 
 .PHONY: print-library-version
@@ -20,25 +38,11 @@ override CHEZ_INCLUDE_DIR = $(dir $(realpath $(CHEZ_SCHEME)))
 override SCHEME_SCRIPT := $(CHEZ_SCHEME)
 override CHEZ_TOOLCHAIN_SIGNATURE := $(CHEZ_BUILD_DIR)/.chezscheme-signature
 PREFIX := /usr
-PACKAGE_DIR ?= $(BUILD_ROOT)/dist
+PACKAGE_DIR ?= $(CURDIR)/dist
 PACKAGE_COMMIT ?= $(shell git rev-parse HEAD)
 
 SRCS_CSPP := $(shell find src/cspp/   -type f -name '*.ss')
 SRCS_C      := $(shell find src/cspp/c/ -type f -name '*.c' ! -name '*_fixture.c' ! -name '*_unavailable.c')
-
-include tests/test-files.mk
-
-ifneq ($(filter test,$(MAKECMDGOALS)),)
-TEST_FILE_GOALS := $(filter-out test,$(MAKECMDGOALS))
-INVALID_TEST_FILES := $(filter-out $(SRCS_TEST),$(TEST_FILE_GOALS))
-ifneq ($(strip $(INVALID_TEST_FILES)),)
-$(error unsupported test file(s): $(INVALID_TEST_FILES))
-endif
-ifneq ($(strip $(TEST_FILE_GOALS)),)
-.PHONY: $(TEST_FILE_GOALS)
-$(TEST_FILE_GOALS): ;
-endif
-endif
 
 ifeq ($(origin CC),default)
 CC := gcc
@@ -53,7 +57,7 @@ cspplibs = cspp.lib
 csppwpos = src/cspp.wpo
 csppdeps = ${cspplibs}
 
-.PHONY: all cspp release debug coverage prepare-build print-build-options test test-non-net bundled-chez clean-all
+.PHONY: all cspp release debug coverage prepare-build print-build-options bundled-chez clean-all
 
 all: cspp
 
@@ -85,6 +89,7 @@ prepare-build: bundled-chez
 
 bundled-chez:
 	@set -eu; \
+	case '$(make-short-flags)' in -*[nqt]*) exit 0 ;; esac; \
 	source='$(abspath $(CHEZ_SOURCE_DIR))'; \
 	build='$(abspath $(CHEZ_BUILD_DIR))'; \
 	install='$(abspath $(CHEZ_INSTALL_DIR))'; \
@@ -92,12 +97,21 @@ bundled-chez:
 	if [ -e .git ]; then \
 		submodules=$$(git submodule status --recursive -- "$(CHEZ_SOURCE_DIR)"); \
 		if printf '%s\n' "$$submodules" | grep -Eq '^[-+U]'; then \
+			if [ "$${CSPP_CI_CROSS_CHEZ:-0}" = 1 ]; then \
+				echo 'error: cross-compiled Chez requires the pinned submodules' >&2; exit 1; \
+			fi; \
 			git submodule update --init --depth 1 --filter=blob:none --recursive -- "$(CHEZ_SOURCE_DIR)"; \
 		fi; \
 		commit=$$(git -C "$$source" rev-parse HEAD); \
 	fi; \
 	signature="commit=$$commit configure=$$source/configure --installprefix=$$install"; \
 	old_signature=$$(cat "$$build/.chezscheme-signature" 2>/dev/null || :); \
+	if [ "$${CSPP_CI_CROSS_CHEZ:-0}" = 1 ]; then \
+		if [ "$$old_signature" != "cross commit=$$commit arch=$$(uname -m)" ] || [ ! -x "$$install/bin/scheme" ]; then \
+			echo 'error: missing or incompatible cross-compiled Chez' >&2; exit 1; \
+		fi; \
+		exit 0; \
+	fi; \
 	if [ "$$old_signature" != "$$signature" ] || [ ! -f "$$build/Makefile" ] || \
 		[ ! -x "$$install/bin/scheme" ]; then \
 		$(MAKE) --no-print-directory clean; \
@@ -111,21 +125,6 @@ bundled-chez:
 
 $(CHEZ_TOOLCHAIN_SIGNATURE): | bundled-chez
 	@test -f "$@"
-
-test: cspp
-	@$(MAKE) --no-print-directory -C tests test \
-		BUILD_VARIANT='$(VARIANT)' \
-		$(foreach option,$(BUILD_OPTION_NAMES),BUILD_$(option)='$($(option))') \
-		QUIET_BUILD_OPTIONS=1 \
-		$(TEST_FILE_GOALS)
-
-test-non-net: cspp
-	@test -n "$(SRCS_NON_NET_TEST)" || { echo 'non-net test selection is empty' >&2; exit 1; }
-	@$(MAKE) --no-print-directory -C tests test \
-		BUILD_VARIANT='$(VARIANT)' \
-		$(foreach option,$(BUILD_OPTION_NAMES),BUILD_$(option)='$($(option))') \
-		QUIET_BUILD_OPTIONS=1 \
-		$(SRCS_NON_NET_TEST)
 
 define generate_cspp_launcher
 	@rm -f $(1)
@@ -223,19 +222,20 @@ package: cspp
 		--commit $(call build-shell-quote,$(PACKAGE_COMMIT))
 
 .PHONY: clean
-clean:
-	@rm -f cspp.lib cspp.wpo src/cspp.so src/cspp.wpo cspp bin/cspp libcspp.so \
+clean clean-all:
+	@set -e; \
+	rm -f cspp.lib cspp.wpo src/cspp.so src/cspp.wpo cspp bin/cspp libcspp.so \
 		"$(BUILD_OPTIONS_SIGNATURE_FILE)" "$(BUILD_OPTIONS_SIGNATURE_FILE).tmp" \
 		"$(NATIVE_OPTIONS_FILE)" "$(NATIVE_OPTIONS_FILE)".tmp.* \
-		src/cspp/c/build-config.h src/cspp/c/build-config.h.tmp.*
-	@find src/cspp/ -name '*.so'  -delete
-	@find tests/  -name '*.so'  -delete
-	@find src/cspp/ -name '*.wpo' -delete
-	@find src/cspp/ tests/ \( -name '*.covin' -o -name '*.covout' \) -delete
-	@rm -f *.covin *.covout
-
-clean-all: clean
-	@rm -rf "$(CHEZ_BUILD_DIR)" "$(CHEZ_INSTALL_DIR)" scheme
+		src/cspp/c/build-config.h src/cspp/c/build-config.h.tmp.*; \
+	find src/cspp/ -name '*.so' -delete; \
+	find tests/ -name '*.so' -delete; \
+	find src/cspp/ -name '*.wpo' -delete; \
+	find src/cspp/ tests/ \( -name '*.covin' -o -name '*.covout' \) -delete; \
+	rm -f *.covin *.covout; \
+	if [ "$@" = clean-all ]; then \
+		rm -rf "$(CHEZ_BUILD_DIR)" "$(CHEZ_INSTALL_DIR)" scheme; \
+	fi
 
 .PHONY: dump
 dump:
@@ -243,3 +243,5 @@ dump:
 	@echo ${CHEZ_SCHEME}
 	@echo ${SRCS_CSPP}
 	@echo ${SRCS_C}
+
+endif

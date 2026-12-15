@@ -8,6 +8,7 @@ Build requirements:
 - GNU Make
 - GCC or Clang
 - Git **2.36.0 or newer**
+- util-linux `flock`, for building and testing
 - ncurses headers and libraries, for ChezScheme's terminal expression editor
 - X11 headers and client libraries, for ChezScheme's X11 clipboard support
 
@@ -64,7 +65,7 @@ sudo zypper install gcc make git pkg-config ncurses-devel libX11-devel
 ### Alpine Linux
 
 ```sh
-sudo apk add build-base git pkgconf ncurses-dev libx11-dev
+sudo apk add build-base git pkgconf ncurses-dev libx11-dev flock
 ```
 
 ## Build and run
@@ -189,7 +190,7 @@ For binary archives and local packaging, see [Linux packages](releases.md).
 
 ## Tests
 
-Build first, then run all test suites:
+Build in the repository root, then run the test suites from the root or `tests/`:
 
 ```sh
 make clean && make -j8
@@ -208,13 +209,21 @@ In `tests/`, run all tests or select individual test source files:
 
 ```sh
 make test
-make test vector.ss list.ss
-make test net-http.ss net-lws-http2.ss net-lws-server.ss
+make test TEST_FILES='vector.ss list.ss'
+make test TEST_FILES='net-http.ss net-lws-http2.ss net-lws-server.ss'
 ```
 
-Only files in the test suite are accepted as positional arguments; support files are rejected.
+Each Make invocation accepts at most one target. `TEST_FILES` accepts registered test suites.
 
-Tests retain the native feature settings from the root build. Clauses that require disabled
-libraries report `Skipped mat ...` individually; unrelated clauses and disabled-API error
+Non-network test suites run with up to four workers by default. Set `TEST_JOBS` to a positive
+integer to change the limit, such as `make test TEST_JOBS=1` for serial execution. Each
+`net-*.ss` suite runs alone and its helpers are reaped before another suite starts.
+The runner prints each suite's output as it finishes.
+Build, test, and cleanup commands share a `flock` lock across worktrees that share `/tmp`.
+Native and QEMU jobs in GitHub Actions both use four workers by default and honor the
+`TEST_JOBS` repository variable.
+
+Both test entry points use the saved profile and native feature settings. Clauses that require
+disabled libraries report `Skipped mat ...` individually. Other clauses and disabled-API error
 checks continue to run. Run the build and direct-link regression fixtures with
 `make -C tests test-optional-library-build`.

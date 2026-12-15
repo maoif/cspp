@@ -3,7 +3,16 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
 (load "net-ftp-common.ss")
+
+(define-syntax with-ftp-test-transfer
+  (syntax-rules ()
+    [(_ (root local-root session) body ...)
+     (mat-with-fixtures ([server (ftp-test-server)]
+                         [session (ftp-test-session (cadr server))])
+       (let* ([root (car server)] [local-root (path-parent root)])
+         body ...))]))
 
 (define wait-ftp-nonblocking
   (lambda (proc)
@@ -59,41 +68,20 @@
       (thunk)
       #f)))
 
-(define start-stalled-ftp-control-server
-  (lambda (delay-ms)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (milisleep delay-ms)
-                     (close-socket client)
-                     (close-socket listener)))))))))
-
 (mat net-ftp-session
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-session? session)
+           (and (ftp-session? session)
                     (ftp-login! session "user" "pass")
                     (equal? (ftp-pwd session) "/")
                     (not (ftp-active-mode! session))
                     (ftp-passive-mode! session)
-                    (equal? (ftp-quit! session) session)))
-             (lambda ()
-               (stop-server)))))))
+                    (equal? (ftp-quit! session) session))))))
      (mat optional-net-ftp-operation
        (mat-requires (curl)
-         (let-values ([(root port stop-server) (start-ftp-test-server)])
-           (let ([session (ftp-open "127.0.0.1" port #f 2000)])
+         (with-ftp-test-server (root port)
+           (let ([session (ftp-open "127.0.0.1" port #f (test-timeout 2000))])
              (dynamic-wind
                void
                (lambda ()
@@ -101,47 +89,24 @@
                       (ftp-login! session "user" "pass")
                       (equal? (ftp-pwd session) "/")))
                (lambda ()
-                 (ftp-close session)
-                 (stop-server))))
-         (let-values ([(root port stop-server) (start-ftp-test-server)])
-           (dynamic-wind
-             void
-             (lambda ()
-               (call-with-ftp-session
+                 (ftp-close session))))
+         (with-ftp-test-server (root port)
+           (call-with-ftp-session
                 (format "ftp://127.0.0.1:~a/" port)
-                2000
+                (test-timeout 2000)
                 ftp-session?))
-             (lambda ()
-               (stop-server))))
-         (let-values ([(root port stop-server) (start-ftp-test-server)])
-           (dynamic-wind
-             void
-             (lambda ()
-               (call-with-ftp-session
+         (with-ftp-test-server (root port)
+           (call-with-ftp-session
                 "127.0.0.1"
                 port
-                2000
+                (test-timeout 2000)
                 ftp-session?))
-             (lambda ()
-               (stop-server))))
-         (let-values ([(listener port th)
-                       (start-stalled-ftp-control-server 200)])
-           (dynamic-wind
-             void
-             (lambda ()
-               (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port) 50)])
-                 (dynamic-wind
-                   void
-                   (lambda ()
-                     (ftp-net-error-timeout?
-                      (lambda ()
-                        (ftp-list session))))
-                   (lambda ()
-                     (ftp-close session)))))
-             (lambda ()
-               (thread-join th)
-               (guard (c [else #f])
-                 (close-socket listener))))))))
+         (mat-with-fixtures ([port (stalled-test-socket-server)])
+           (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port) (test-timeout 50))])
+             (dynamic-wind
+               void
+               (lambda () (ftp-net-error-timeout? (lambda () (ftp-list session))))
+               (lambda () (ftp-close session))))))))
 
 (mat net-ftp-tls-verification-api
      (mat-requires (curl)
@@ -203,7 +168,7 @@
         (ftp-error-message-contains?
          "port must be between 0 and 65535"
          (lambda ()
-           (ftp-open "127.0.0.1" -1 #f 1000)))
+           (ftp-open "127.0.0.1" -1 #f (test-timeout 1000))))
         (ftp-error-message-contains?
          "port must be between 0 and 65535"
          (lambda ()
@@ -211,20 +176,15 @@
 
 (mat net-ftp-list
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (let ([entries (begin
                                      (milisleep 50)
                                      (ftp-list session))])
                       (let ([name* (ftp-entry-names entries)])
                         (and (not (not (member "docs" name*)))
-                             (not (not (member "hello.txt" name*))))))))
-             (lambda ()
-               (stop-server)))))))
+                             (not (not (member "hello.txt" name*)))))))))))
 
 (mat net-ftp-directory-entry
      (let ([entry (ftp-parse-mlsd-line
@@ -268,13 +228,10 @@
 
 (mat net-ftp-cwd
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [docs-path (string-append root "/docs")])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (equal? (ftp-cwd! session "/docs") session)
                     (equal? (ftp-pwd session) "/docs")
                     (equal? (directory-list docs-path)
@@ -282,58 +239,28 @@
                     (equal? (begin
                               (milisleep 50)
                               (ftp-entry-names (ftp-list session)))
-                            '("readme.txt"))))
-             (lambda ()
-               (stop-server)))))))
+                            '("readme.txt")))))))
 
 (mat net-ftp-download
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [download-path "/tmp/cspp-net-ftp-download.txt"])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? download-path)
-                 (delete-file download-path #f)))
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
-                    (equal? (ftp-download session "/hello.txt" download-path)
-                            download-path)
-                    (equal? (read-u8vec download-path)
-                            (string->utf8 "hello ftp"))))
-             (lambda ()
-               (when (file-exists? download-path)
-                 (delete-file download-path #f))
-               (stop-server)))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([download-path (path-build local-root "download.txt")])
+           (and (equal? (ftp-download session "/hello.txt" download-path) download-path)
+                (equal? (read-u8vec download-path) (string->utf8 "hello ftp")))))))
 
 (mat net-ftp-upload
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [upload-path "/tmp/cspp-net-ftp-upload.txt"]
-               [uploaded-path (string-append root "/uploaded.txt")])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? upload-path)
-                 (delete-file upload-path #f)))
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
-                    (begin
-                      (write-bytevector-file upload-path (string->utf8 "upload ftp"))
-                      #t)
-                    (equal? (ftp-upload session upload-path "/uploaded.txt")
-                            "/uploaded.txt")
-                    (file-regular? uploaded-path)
-                    (equal? (read-u8vec uploaded-path)
-                            (string->utf8 "upload ftp"))))
-             (lambda ()
-               (when (file-exists? upload-path)
-                 (delete-file upload-path #f))
-               (stop-server)))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([upload-path (path-build local-root "upload.txt")]
+               [uploaded-path (path-build root "uploaded.txt")])
+           (write-bytevector-file upload-path (string->utf8 "upload ftp"))
+           (and (equal? (ftp-upload session upload-path "/uploaded.txt") "/uploaded.txt")
+                (file-regular? uploaded-path)
+                (equal? (read-u8vec uploaded-path) (string->utf8 "upload ftp")))))))
 
 (mat net-ftp-rename
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [uploaded-path (string-append root "/uploaded.txt")]
                [renamed-path (string-append root "/renamed.txt")])
@@ -348,26 +275,20 @@
                     (file-regular? renamed-path)
                     (equal? (read-u8vec renamed-path)
                             (string->utf8 "rename me"))))
-             (lambda ()
-               (stop-server)))))))
+             void)))))
 
 (mat net-ftp-mkdir
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [tmpdir-path (string-append root "/tmpdir")])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (eq? (ftp-mkdir! session "/tmpdir") session)
-                    (file-directory? tmpdir-path)))
-             (lambda ()
-               (stop-server)))))))
+                    (file-directory? tmpdir-path))))))
 
 (mat net-ftp-rmdir
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [tmpdir-path (string-append root "/tmpdir")])
            (dynamic-wind
@@ -380,12 +301,11 @@
                            (ftp-rmdir! session "/tmpdir"))
                          session)
                     (not (file-exists? tmpdir-path))))
-             (lambda ()
-               (stop-server)))))))
+             void)))))
 
 (mat net-ftp-delete
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [victim-path (string-append root "/victim.txt")])
            (dynamic-wind
@@ -398,12 +318,11 @@
                             (ftp-delete! session "/victim.txt")))
                          session)
                     (not (file-exists? victim-path))))
-             (lambda ()
-               (stop-server)))))))
+             void)))))
 
 (mat net-ftp-input-port
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
            (dynamic-wind
              void
@@ -415,12 +334,11 @@
                        (equal? (read-port->bytevector ip)
                                (string->utf8 "hello ftp"))))))
              (lambda ()
-               (ftp-close session)
-               (stop-server)))))))
+               (ftp-close session)))))))
 
 (mat net-ftp-output-port
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [ported-path (string-append root "/ported.txt")])
            (dynamic-wind
@@ -435,54 +353,40 @@
                     (equal? (read-u8vec ported-path)
                             (string->utf8 "through port"))))
              (lambda ()
-               (ftp-close session)
-               (stop-server)))))))
+               (ftp-close session)))))))
 
 (mat net-ftp-input-port-closed-session
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (begin
                       (ftp-close session)
                       #t)
                     (ftp-error-message-contains?
                      "FTP session is closed"
                      (lambda ()
-                       (open-ftp-input-port session "/hello.txt")))))
-             (lambda ()
-               (stop-server)))))))
+                       (open-ftp-input-port session "/hello.txt"))))))))
 
 (mat net-ftp-output-port-closed-session
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (begin
                       (ftp-close session)
                       #t)
                     (ftp-error-message-contains?
                      "FTP session is closed"
                      (lambda ()
-                       (open-ftp-output-port session "/ported.txt")))))
-             (lambda ()
-               (stop-server)))))))
+                       (open-ftp-output-port session "/ported.txt"))))))))
 
 (mat net-ftp-output-port-close-closed-session
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [ported-path (string-append root "/ported-after-close.txt")])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and
+           (and
                 (ftp-login! session "user" "pass")
                 (let ([op (open-ftp-output-port session "/ported-after-close.txt")])
                   (dynamic-wind
@@ -499,18 +403,13 @@
                     (lambda ()
                       (unless (port-closed? op)
                         (guard (c [else #f])
-                          (close-port op))))))))
-             (lambda ()
-               (stop-server)))))))
+                          (close-port op)))))))))))
 
 (mat net-ftp-list-nonblocking
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (let ([entries (wait-ftp-nonblocking
                                     (lambda ()
                                       (ftp-list/nonblocking session)))])
@@ -520,9 +419,7 @@
                                        entries)])
                         (and (list? entries)
                              (not (not (member "docs" name*)))
-                             (not (not (member "hello.txt" name*))))))))
-             (lambda ()
-               (stop-server)))))))
+                             (not (not (member "hello.txt" name*)))))))))))
 
 (mat net-ftp-readiness-operation
      (mat-requires (curl)
@@ -544,12 +441,9 @@
 
 (mat net-ftp-cancel-pending
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))])
-           (dynamic-wind
-             void
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
+           (and (ftp-login! session "user" "pass")
                     (eq? (ftp-cancel-pending! session) session)
                     (let ([operation (ftp-list/nonblocking session "/slow")])
                       (and (net-operation? operation)
@@ -559,88 +453,40 @@
                            [name* (ftp-entry-names entries)])
                       (and (list? entries)
                            (not (not (member "docs" name*)))
-                           (not (not (member "hello.txt" name*)))))))
-             (lambda ()
-               (stop-server)))))))
+                           (not (not (member "hello.txt" name*))))))))))
 
 (mat net-ftp-download-nonblocking
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [download-path "/tmp/cspp-net-ftp-download-nb.txt"])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? download-path)
-                 (delete-file download-path #f)))
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
-                    (equal? (wait-ftp-nonblocking
-                             (lambda ()
-                               (ftp-download/nonblocking session
-                                                         "/hello.txt"
-                                                         download-path)))
-                            download-path)
-                    (equal? (read-u8vec download-path)
-                            (string->utf8 "hello ftp"))))
-             (lambda ()
-               (when (file-exists? download-path)
-                 (delete-file download-path #f))
-               (stop-server)))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([download-path (path-build local-root "download.txt")])
+           (and (equal? (wait-ftp-nonblocking
+                         (lambda () (ftp-download/nonblocking session "/hello.txt" download-path)))
+                        download-path)
+                (equal? (read-u8vec download-path) (string->utf8 "hello ftp")))))))
 
 (mat net-ftp-upload-nonblocking
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [upload-path "/tmp/cspp-net-ftp-upload-nb.txt"]
-               [uploaded-path (string-append root "/uploaded-nb.txt")])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? upload-path)
-                 (delete-file upload-path #f)))
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
-                    (begin
-                      (write-bytevector-file upload-path (string->utf8 "upload nonblocking"))
-                      #t)
-                    (equal? (wait-ftp-nonblocking
-                             (lambda ()
-                               (ftp-upload/nonblocking session
-                                                       upload-path
-                                                       "/uploaded-nb.txt")))
-                            "/uploaded-nb.txt")
-                    (file-regular? uploaded-path)
-                    (equal? (read-u8vec uploaded-path)
-                            (string->utf8 "upload nonblocking"))))
-             (lambda ()
-               (when (file-exists? upload-path)
-                 (delete-file upload-path #f))
-               (stop-server)))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([upload-path (path-build local-root "upload.txt")]
+               [uploaded-path (path-build root "uploaded-nb.txt")])
+           (write-bytevector-file upload-path (string->utf8 "upload nonblocking"))
+           (and (equal? (wait-ftp-nonblocking
+                         (lambda () (ftp-upload/nonblocking session upload-path "/uploaded-nb.txt")))
+                        "/uploaded-nb.txt")
+                (file-regular? uploaded-path)
+                (equal? (read-u8vec uploaded-path) (string->utf8 "upload nonblocking")))))))
 
 (mat net-ftp-download-cancellation-policy
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [download-path "/tmp/cspp-net-ftp-cancelled-download.bin"])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? download-path)
-                 (delete-file download-path #f)))
-             (lambda ()
-               (and (ftp-login! session "user" "pass")
-                    (let ([operation
-                           (ftp-download/nonblocking
-                            session "/hello.txt" download-path)])
-                      (and (file-exists? download-path)
-                           (eq? (ftp-cancel-pending! session) session)
-                           (eq? (net-operation-state operation) 'cancelled)
-                           (not (file-exists? download-path))))
-                    (let ([entries (ftp-list session)])
-                      (and (member "hello.txt" (ftp-entry-names entries)) #t))))
-             (lambda ()
-               (ftp-close session)
-               (when (file-exists? download-path)
-                 (delete-file download-path #f))
-               (stop-server)))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let* ([download-path (path-build local-root "cancelled-download.bin")]
+                [operation (ftp-download/nonblocking session "/hello.txt" download-path)])
+           (and (file-exists? download-path)
+                (eq? (ftp-cancel-pending! session) session)
+                (eq? (net-operation-state operation) 'cancelled)
+                (not (file-exists? download-path))
+                (member "hello.txt" (ftp-entry-names (ftp-list session)))
+                #t)))))
 
 (mat net-ftp-file
      (mat-requires (curl)
@@ -698,7 +544,7 @@
 
 (mat net-ftp-file-connection-reuse
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
+       (with-ftp-test-server (root port)
          (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
                [connection-count-path (string-append root ".control-connections")])
            (dynamic-wind
@@ -714,151 +560,105 @@
                     (= 1 (string->number
                           (utf8->string (read-u8vec connection-count-path))))))
              (lambda ()
-               (ftp-close session)
-               (stop-server)))))))
+               (ftp-close session)))))))
 
 (mat net-ftp-transfer-policy
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [download-path "/tmp/cspp-net-ftp-resume-download.bin"]
-               [upload-path "/tmp/cspp-net-ftp-resume-upload.bin"]
+       (with-ftp-test-transfer (root local-root session)
+         (let ([download-path (path-build local-root "download.bin")]
+               [upload-path (path-build local-root "upload.bin")]
                [progress '()])
-           (dynamic-wind
-             (lambda ()
-               (write-bytevector-file download-path (string->utf8 "hello"))
-               (write-bytevector-file upload-path (string->utf8 "upload resumed"))
-               (write-bytevector-file (string-append root "/resume-upload.bin")
-                                      (string->utf8 "upload")))
-             (lambda ()
-               (ftp-login! session "user" "pass")
-               (ftp-download
-                session "/hello.txt" download-path
-                (ftp-test-policy
-                 'resume 'replace
-                 (lambda (protocol direction path completed total)
-                   (set! progress (cons (list protocol direction path completed total)
-                                        progress)))))
-               (ftp-upload
-                session upload-path "/resume-upload.bin"
-                (ftp-test-policy
-                 'resume 'replace
-                 (lambda (protocol direction path completed total)
-                   (set! progress (cons (list protocol direction path completed total)
-                                        progress)))))
-               (and (equal? (read-u8vec download-path) (string->utf8 "hello ftp"))
-                    (equal? (read-u8vec (string-append root "/resume-upload.bin"))
-                            (string->utf8 "upload resumed"))
-                    (ftp-command-seen? root "REST 5")
-                    (ftp-command-seen? root "REST 6")
-                    (exists (lambda (event) (eq? (cadr event) 'download)) progress)
-                    (exists (lambda (event) (eq? (cadr event) 'upload)) progress)))
-             (lambda ()
-               (ftp-close session)
-               (when (file-exists? download-path) (delete-file download-path #f))
-               (when (file-exists? upload-path) (delete-file upload-path #f))
-               (stop-server))))))
+           (define (record-progress protocol direction path completed total)
+             (set! progress (cons (list protocol direction path completed total) progress)))
+           (write-bytevector-file download-path (string->utf8 "hello"))
+           (write-bytevector-file upload-path (string->utf8 "upload resumed"))
+           (write-bytevector-file (path-build root "resume-upload.bin") (string->utf8 "upload"))
+           (ftp-download session "/hello.txt" download-path
+                         (ftp-test-policy 'resume 'replace record-progress))
+           (ftp-upload session upload-path "/resume-upload.bin"
+                       (ftp-test-policy 'resume 'replace record-progress))
+           (and (equal? (read-u8vec download-path) (string->utf8 "hello ftp"))
+                (equal? (read-u8vec (path-build root "resume-upload.bin"))
+                        (string->utf8 "upload resumed"))
+                (ftp-command-seen? root "REST 5")
+                (ftp-command-seen? root "REST 6")
+                (exists (lambda (event) (eq? (cadr event) 'download)) progress)
+                (exists (lambda (event) (eq? (cadr event) 'upload)) progress)))))
 
      (mat-requires (curl)
-       (with-test-ftp-session
-        (lambda (session)
-          (let ([path "/tmp/cspp-net-ftp-policy.bin"])
-            (dynamic-wind
-              (lambda () (write-bytevector-file path (string->utf8 "keep")))
-              (lambda ()
-                (and
-                 ;; Overwrite mode `error` rejects an existing local destination.
-                 (ftp-error-message-contains?
-                  "local destination exists"
-                  (lambda ()
-                    (ftp-download session "/hello.txt" path
-                                  (ftp-test-policy 'never 'error #f))))
-                 (equal? (ftp-download session "/hello.txt" path
-                                       (ftp-test-policy 'never 'skip #f))
-                         path)
-                 (equal? (read-u8vec path) (string->utf8 "keep"))
-                 (equal? (ftp-download session "/hello.txt" path
-                                       (ftp-test-policy 'never 'replace #f))
-                         path)
-                 (equal? (read-u8vec path) (string->utf8 "hello ftp"))
-                 (begin
-                   (write-bytevector-file path (string->utf8 "hello"))
-                   (ftp-download session "/hello.txt" path
-                                 (ftp-test-policy 5 'replace #f))
-                   (equal? (read-u8vec path) (string->utf8 "hello ftp")))
-                 (begin
-                   (write-bytevector-file path (string->utf8 "partial"))
-                   ;; A failed non-resume download removes its partial destination.
-                   (guard (c [else #t])
-                     (ftp-download session "/missing.txt" path
-                                   (ftp-test-policy 'never 'replace #f))
-                     #f)
-                   (not (file-exists? path)))))
-              (lambda () (when (file-exists? path) (delete-file path #f)))))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([path (path-build local-root "policy.bin")])
+           (write-bytevector-file path (string->utf8 "keep"))
+           (and
+            ;; Overwrite mode 'error rejects an existing local destination.
+            (ftp-error-message-contains?
+             "local destination exists"
+             (lambda ()
+               (ftp-download session "/hello.txt" path (ftp-test-policy 'never 'error #f))))
+            (equal? (ftp-download session "/hello.txt" path (ftp-test-policy 'never 'skip #f)) path)
+            (equal? (read-u8vec path) (string->utf8 "keep"))
+            (equal? (ftp-download session "/hello.txt" path (ftp-test-policy 'never 'replace #f))
+                    path)
+            (equal? (read-u8vec path) (string->utf8 "hello ftp"))
+            (begin
+              (write-bytevector-file path (string->utf8 "hello"))
+              (ftp-download session "/hello.txt" path (ftp-test-policy 5 'replace #f))
+              (equal? (read-u8vec path) (string->utf8 "hello ftp")))
+            (begin
+              (write-bytevector-file path (string->utf8 "partial"))
+              ;; A failed non-resume download removes its partial destination.
+              (guard (c [else #t])
+                (ftp-download session "/missing.txt" path (ftp-test-policy 'never 'replace #f))
+                #f)
+              (not (file-exists? path))))))))
 
 (mat net-ftp-recursive-transfer
      (mat-requires (curl)
-       (let-values ([(root port stop-server) (start-ftp-test-server)])
-         (let ([session (ftp-open (format "ftp://127.0.0.1:~a/" port))]
-               [source "/tmp/cspp-net-ftp-tree-source"]
-               [dest "/tmp/cspp-net-ftp-tree-dest"])
-           (dynamic-wind
-             (lambda ()
-               (when (file-exists? source) (file-removetree source #f))
-               (when (file-exists? dest) (file-removetree dest #f))
-               (mkdirs (string-append source "/nested/deep"))
-               (write-bytevector-file (string-append source "/top.txt") (string->utf8 "top"))
-               (write-bytevector-file (string-append source "/nested/deep/data.txt")
-                                      (string->utf8 "nested")))
-             (lambda ()
-               (ftp-login! session "user" "pass")
-               (ftp-upload-directory session source "/tree"
-                                     (ftp-test-policy 'never 'replace #f))
-               (ftp-download-directory session "/tree" dest
-                                       (ftp-test-policy 'never 'replace #f))
-               (and (equal? (read-u8vec (string-append dest "/top.txt"))
-                            (string->utf8 "top"))
-                    (equal? (read-u8vec (string-append dest "/nested/deep/data.txt"))
-                            (string->utf8 "nested"))))
-             (lambda ()
-               (ftp-close session)
-               (when (file-exists? source) (file-removetree source #f))
-               (when (file-exists? dest) (file-removetree dest #f))
-               (stop-server))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([source (path-build local-root "source")]
+               [dest (path-build local-root "dest")])
+           (mkdirs (string-append source "/nested/deep"))
+           (write-bytevector-file (path-build source "top.txt") (string->utf8 "top"))
+           (write-bytevector-file (string-append source "/nested/deep/data.txt")
+                                  (string->utf8 "nested"))
+           (ftp-upload-directory session source "/tree" (ftp-test-policy 'never 'replace #f))
+           (ftp-download-directory session "/tree" dest (ftp-test-policy 'never 'replace #f))
+           (and (equal? (read-u8vec (path-build dest "top.txt")) (string->utf8 "top"))
+                (equal? (read-u8vec (string-append dest "/nested/deep/data.txt"))
+                        (string->utf8 "nested"))))))
 
      ;; Recursive upload rejects symbolic links instead of following them.
      (mat-requires (curl)
-       (with-test-ftp-session
-        (lambda (session)
-          (let ([source "/tmp/cspp-net-ftp-link-source"])
-            (dynamic-wind
-              (lambda ()
-                (when (file-exists? source) (file-removetree source #f))
-                (mkdirs source)
-                (file-symlink "/tmp" (string-append source "/link")))
-              (lambda ()
-                (ftp-error-message-contains?
-                 "rejects symbolic links"
-                 (lambda () (ftp-upload-directory session source "/links"))))
-              (lambda () (when (file-exists? source) (file-removetree source #f)))))))))
+       (with-ftp-test-transfer (root local-root session)
+         (let ([source (path-build local-root "source")])
+           (mkdirs source)
+           (file-symlink (path-build root "docs") (path-build source "link"))
+           (ftp-error-message-contains?
+            "rejects symbolic links"
+            (lambda () (ftp-upload-directory session source "/links")))))))
+
+(define-mat-fixture ftp-startup-test-root clause mat-fixture-directory)
 
 (mat net-ftp-helper-startup-before-command-reader
      ;; Error case: reading stdin before announcing readiness deadlocks the shared console port.
-     (let-values ([(input output errors pid)
-                   (open-process-ports
-                    "timeout 5s ../cspp --script=net-ftp-startup-process.ss /tmp/cspp-ftp-startup"
-                    (buffer-mode block) (native-transcoder))])
-       (dynamic-wind
-         void
-         (lambda ()
-           (let ([port (read output)])
-             (and (integer? port) (<= 1 port 65535)
-                  (begin
-                    (display "stop\n" input)
-                    (flush-output-port input)
-                    (and (eof-object? (read output))
-                         (eof-object? (get-string-all errors)))))))
-         (lambda ()
-           (close-port input)
-           (close-port output)
-           (close-port errors)))))
+     (mat-with-fixtures ([root (ftp-startup-test-root)])
+       (let-values ([(input output errors pid)
+                     (open-process-ports
+                      (format "timeout ~as ../cspp --script=net-ftp-startup-process.ss ~a"
+                        (test-timeout 5)
+                        (mat-shell-quote (path-build root "server")))
+                      (buffer-mode block) (native-transcoder))])
+         (dynamic-wind
+           void
+           (lambda ()
+             (let ([port (read output)])
+               (and (integer? port) (<= 1 port 65535)
+                    (begin
+                      (display "stop\n" input)
+                      (flush-output-port input)
+                      (and (eof-object? (read output))
+                           (eof-object? (get-string-all errors)))))))
+           (lambda ()
+             (close-port input)
+             (close-port output)
+             (close-port errors))))))

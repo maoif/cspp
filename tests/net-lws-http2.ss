@@ -6,6 +6,7 @@
         (cspp net private http))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 
 ;; TLS fixture coverage is opt-in because LWS builds differ in client trust/SNI behavior.
 (define run-live-h2-tls-tests?
@@ -23,7 +24,7 @@
      "GET" #f 'https "127.0.0.1" port #t path '() #f #f
      (make-http-request-policy '() #f #f #f 0 'h2 #f #f 0
        (let ([now (current-time 'time-monotonic)])
-         (+ 3000 (* 1000 (time-second now))
+         (+ (test-timeout 3000) (* 1000 (time-second now))
             (quotient (time-nanosecond now) 1000000)))))))
 
 (mat net-lws-http2-live-prior-knowledge
@@ -36,7 +37,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 2000)
+                (http-set-timeout! client (test-timeout 2000))
                 (let ([response (http-get client (format "http://127.0.0.1:~a/" port))])
                   (and (eq? 'h2 (http-response-version response))
                        (= 200 (http-response-status response))
@@ -54,7 +55,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 2000)
+                (http-set-timeout! client (test-timeout 2000))
                 (let ([response
                        (net-operation-wait
                         (http-send/nonblocking
@@ -80,7 +81,7 @@
                  void
                  (lambda ()
                    (http-client-version-set! client 'h2)
-                   (http-set-timeout! client 2000)
+                   (http-set-timeout! client (test-timeout 2000))
                    (set! operation
                          (http-send/nonblocking
                           client (make-http-request 'get (format "http://127.0.0.1:~a/large" port))
@@ -110,7 +111,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 3000)
+                (http-set-timeout! client (test-timeout 3000))
                 (let* ([first (http-send/nonblocking
                                client (make-http-request 'get
                                                          (format "http://127.0.0.1:~a/hold" port)) #f)]
@@ -140,7 +141,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 4000)
+                (http-set-timeout! client (test-timeout 4000))
                 (let ([response
                        (net-operation-wait
                         (http-send/nonblocking
@@ -167,14 +168,14 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 4000)
+                (http-set-timeout! client (test-timeout 4000))
                 (let ([operations
                         (map (lambda (index)
                                (http-send/nonblocking client
                                  (make-http-request 'get
                                    (format "http://127.0.0.1:~a/hold/~a" port index))))
                              (iota 6))])
-                  (let drain ([remaining 1500])
+                  (let drain ([remaining (test-timeout 1500)])
                     (for-each (lambda (operation)
                                 (when (eq? 'pending (net-operation-state operation))
                                   (net-operation-step! operation))) (reverse operations))
@@ -207,7 +208,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 1500)
+                (http-set-timeout! client (test-timeout 1500))
                 (let ([operations
                        (map (lambda (index)
                               (http-send/nonblocking client
@@ -232,12 +233,12 @@
            #t
            (call-with-h2-tls-fixture
             4
-            (lambda (port command)
+            (lambda (port command certificate)
               (let ([tls (make-tls-context 'client)] [client #f])
                 (dynamic-wind
                   void
                   (lambda ()
-                    (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                    (tls-context-load-ca-file! tls certificate)
                     (tls-context-set-verify! tls #t)
                     (set! client (make-lws-http2-client 64 65536 64
                                                           (tls-context-native-handle tls)
@@ -256,16 +257,16 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         4
-        (lambda (port command)
+        (lambda (port command certificate)
           (let ([tls (make-tls-context 'client)] [client #f])
             (dynamic-wind
               void
               (lambda ()
-                (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                (tls-context-load-ca-file! tls certificate)
                 (tls-context-set-verify! tls #t)
                 (set! client (http-open tls))
                 (http-client-version-set! client 'http/1.1)
-                (http-set-timeout! client 2000)
+                (http-set-timeout! client (test-timeout 2000))
                 (let ([response (http-get client (format "https://127.0.0.1:~a/" port))])
                   (and (= 200 (http-response-status response))
                        (eq? 'h1 (http-response-version response)))))
@@ -276,7 +277,7 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         4
-        (lambda (port command)
+        (lambda (port command certificate)
           (let ([tls (make-tls-context 'client)] [client #f])
             (dynamic-wind
               void
@@ -284,7 +285,7 @@
                 (tls-context-set-verify! tls #t)
                 (set! client (http-open tls))
                 (http-client-version-set! client 'http/1.1)
-                (http-set-timeout! client 2000)
+                (http-set-timeout! client (test-timeout 2000))
                 (guard (condition [else (net-error? condition)])
                   (http-get client (format "https://127.0.0.1:~a/" port)) #f))
               (lambda () (when client (http-close client)) (close-tls-context tls))))))))

@@ -12,16 +12,17 @@
 (define blake3-empty
   "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
 
+(define-mat-fixture digest-file-input clause
+  (lambda (fixture bytes)
+    (let ([path (path-build (mat-fixture-directory fixture) "input")])
+      (call-with-port (open-file-output-port path)
+        (lambda (port) (put-bytevector port bytes)))
+      path)))
+
 (define with-digest-file
-  (lambda (bytes proc)
-    (let ([path (format "digest-~a.tmp" (get-process-id))])
-      (dynamic-wind
-        (lambda ()
-          (call-with-port
-            (open-file-output-port path (file-options no-fail))
-            (lambda (port) (put-bytevector port bytes))))
-        (lambda () (proc path))
-        (lambda () (when (file-exists? path) (delete-file path)))))))
+  (lambda (bytes procedure)
+    (mat-with-fixtures ([path (digest-file-input bytes)])
+      (procedure path))))
 
 (define check-digester-lifecycle
   (lambda (algorithm expected-abc expected-empty)

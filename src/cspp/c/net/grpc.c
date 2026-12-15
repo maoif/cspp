@@ -37,7 +37,7 @@ typedef struct cspp_grpc_retired_tag cspp_grpc_retired_tag;
 struct cspp_grpc_server {
   grpc_server *server;
   grpc_completion_queue *cq;
-  int closed;
+  int shutdown_started;
   int port;
 };
 
@@ -1258,18 +1258,29 @@ ptr cspp_net_grpc_server_open_tls(const char *host, int port, const char *root_c
   return out;
 }
 
+static void start_server_shutdown(cspp_grpc_server *server) {
+  if (!server->shutdown_started) {
+    grpc_server_shutdown_and_notify(server->server, server->cq, server);
+    server->shutdown_started = 1;
+  }
+}
+
+ptr cspp_net_grpc_server_stop_serving(uptr handle) {
+  cspp_grpc_server *server = (cspp_grpc_server *)handle;
+  if (server == NULL) return make_error_status_message("invalid gRPC server");
+  start_server_shutdown(server);
+  grpc_server_cancel_all_calls(server->server);
+  return Strue;
+}
+
 ptr cspp_net_grpc_server_close(uptr handle) {
   cspp_grpc_server *server = (cspp_grpc_server *)handle;
   if (server == NULL) return make_error_status_message("invalid gRPC server");
-  if (!server->closed) {
-    grpc_server_shutdown_and_notify(server->server, server->cq, server);
-    (void)grpc_completion_queue_pluck(server->cq, server, gpr_inf_future(GPR_CLOCK_REALTIME),
-                                        NULL);
-    grpc_server_destroy(server->server);
-    grpc_completion_queue_shutdown(server->cq);
-    grpc_completion_queue_destroy(server->cq);
-    server->closed = 1;
-  }
+  start_server_shutdown(server);
+  (void)grpc_completion_queue_pluck(server->cq, server, gpr_inf_future(GPR_CLOCK_REALTIME), NULL);
+  grpc_server_destroy(server->server);
+  grpc_completion_queue_shutdown(server->cq);
+  grpc_completion_queue_destroy(server->cq);
   free(server);
   return Strue;
 }
@@ -1329,7 +1340,7 @@ ptr cspp_net_grpc_server_request(uptr handle) {
   ptr payload;
   ptr metadata;
 
-  if (server == NULL || server->closed) return make_error_status_message("invalid gRPC server");
+  if (server == NULL) return make_error_status_message("invalid gRPC server");
 
   call = (cspp_grpc_server_call *)calloc(1, sizeof(cspp_grpc_server_call));
   if (call == NULL) return make_error_status_message("out of memory");
@@ -1346,7 +1357,7 @@ ptr cspp_net_grpc_server_request(uptr handle) {
   }
 
   ev = grpc_completion_queue_pluck(server->cq, call, gpr_inf_future(GPR_CLOCK_REALTIME), NULL);
-  if (ev.type != GRPC_OP_COMPLETE) {
+  if (ev.type != GRPC_OP_COMPLETE || !ev.success) {
     cleanup_server_call(call);
     return make_error_status_message("unexpected gRPC server accept event");
   }
@@ -1708,7 +1719,7 @@ ptr cspp_net_grpc_server_request_stream(uptr handle) {
   ptr method;
   ptr metadata;
 
-  if (server == NULL || server->closed) return make_error_status_message("invalid gRPC server");
+  if (server == NULL) return make_error_status_message("invalid gRPC server");
 
   grpc_call_details_init(&details);
   grpc_metadata_array_init(&request_metadata);
@@ -1723,7 +1734,7 @@ ptr cspp_net_grpc_server_request_stream(uptr handle) {
 
   ev = grpc_completion_queue_pluck(server->cq, &details, gpr_inf_future(GPR_CLOCK_REALTIME),
                                      NULL);
-  if (ev.type != GRPC_OP_COMPLETE) {
+  if (ev.type != GRPC_OP_COMPLETE || !ev.success) {
     if (call != NULL) grpc_call_unref(call);
     grpc_metadata_array_destroy(&request_metadata);
     grpc_call_details_destroy(&details);

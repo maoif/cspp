@@ -1,6 +1,8 @@
 (import (cspp)
         (cspp system))
 
+(load (path-build (path-parent (car (command-line))) "test-timeout.ss"))
+
 ;; Run the real expert definitions and native operations, injecting only the exact escape point.
 ;; Real children and ports verify cleanup without depending on timer scheduling or stack layout.
 (define source
@@ -126,7 +128,7 @@
                            (set! escape leave)
                            (if (even? index)
                                (process-wait child)
-                               (process-wait/timeout child 1000))))])
+                               (process-wait/timeout child ,(test-timeout 1000)))))])
                  (unless (eq? result 'escaped) (error 'wait-entry "interrupt did not escape"))
                  (let ([leaked? (>= (descriptor-valid? opened 1) 0)])
                    ;; Close on failure so the diagnostic itself does not retain resources.

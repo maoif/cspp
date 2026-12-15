@@ -7,10 +7,18 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 # Configuration regressions must not clean or replace the caller's compiled build.
 source_root=$root
 root="$tmp/project"
-mkdir -p "$root/tools" "$root/cspp" "$root/tests"
+mkdir -p "$root/tools" "$root/src/cspp" "$root/tests" \
+    "$root/.chezscheme-build" "$root/.chezscheme-install/bin"
 cp "$source_root/Makefile" "$source_root/build-options.mk" "$source_root/optional-libraries.mk" "$root/"
-cp "$source_root/tools/probe-optional-libraries.sh" "$root/tools/"
+cp "$source_root/tests/test-files.mk" "$source_root/tests/test-fixtures.mk" "$root/tests/"
+cp "$source_root/tools/probe-optional-libraries.sh" "$source_root/tools/build-library.ss" \
+    "$source_root/tools/compiler-options.ss" "$source_root/tools/print-library-version.ss" "$root/tools/"
 cp -R "$source_root/src/cspp/c" "$root/src/cspp/"
+# These checks generate headers and print link commands without compiling Scheme.
+touch "$root/.chezscheme-build/Makefile"
+ln -s /bin/true "$root/.chezscheme-install/bin/scheme"
+printf 'commit=unversioned configure=%s/vendor/ChezScheme/configure --installprefix=%s/.chezscheme-install\n' \
+    "$root" "$root" > "$root/.chezscheme-build/.chezscheme-signature"
 find "$root" -name '*.so' -delete
 names='CARES CURL GRPC IDN2 LIBSSH WEBSOCKETS ZLIB OPENSSL UUID XXHASH BLAKE3'
 disabled=''
@@ -20,13 +28,13 @@ printf '%s\n' '#define CURLVERSION_NOW 0' 'void *curl_version_info(int);' > "$tm
 printf '%s\n' 'void *curl_version_info(int v) { (void)v; return 0; }' > "$tmp/curl.c"
 ${CC:-cc} -c "$tmp/curl.c" -o "$tmp/curl.o"
 ar rcs "$tmp/libfixture.a" "$tmp/curl.o"
-cat > "$tmp/show.mk" <<'MAKE'
+cat >> "$root/build-options.mk" <<'MAKE'
 .PHONY: show-optional-config
 show-optional-config:
 	@printf '%s\n' $(call build-shell-quote,CURL=$(RESOLVED_WITH_CURL)) $(call build-shell-quote,VERSION_CURL=$(RESOLVED_PACKAGE_VERSION_CURL)) $(call build-shell-quote,CFLAGS=$(OPTIONAL_CFLAGS)) $(call build-shell-quote,LIBS=$(OPTIONAL_LIBS)) $(call build-shell-quote,SIGNATURE=$(BUILD_OPTIONS_SIGNATURE)) $(call build-shell-quote,SOURCES=$(SRCS_C)) $(call build-shell-quote,RESOLVED=$(foreach name,$(OPTIONAL_DEPENDENCY_NAMES),$(name)=$(RESOLVED_WITH_$(name))))
 MAKE
 run_make() {
-    make --no-print-directory -s -C "$root" -f Makefile -f "$tmp/show.mk" \
+    make --no-print-directory -s -C "$root" \
         $disabled PKG_CONFIG="$tmp/no-pkg-config" "$@"
 }
 assert_contains() {

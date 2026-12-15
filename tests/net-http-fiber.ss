@@ -5,6 +5,7 @@
         (cspp net operation))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 (load "net-lws-fixture.ss")
 
 (mat net-operation-fiber-event-completes
@@ -130,7 +131,7 @@
                  'slow-callback
                  (lambda ()
                    (abox-set! started #t)
-                   (let loop ([remaining 500])
+                   (let loop ([remaining (test-timeout 500)])
                      (unless (unabox released)
                        (if (fxzero? remaining)
                            (abox-set! timed-out #t)
@@ -156,7 +157,7 @@
             (when (fxzero? (vector-ref (net-operation-event-pool-metrics) 1))
               (fiber-yield)
               (wait)))))
-       (let wait ([remaining 500])
+       (let wait ([remaining (test-timeout 500)])
          (let ([metrics (net-operation-event-pool-metrics)])
            (cond
             [(and (fxzero? (vector-ref metrics 0)) (fxzero? (vector-ref metrics 1)))
@@ -174,7 +175,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (http-register-handler! server 'get "/fiber"
                (lambda (request) (make-http-response 200 "OK" '() "fiber-ok" '() 'h1)))
              (set! server-thread (fork-thread (lambda () (http-serve server))))
@@ -192,18 +193,18 @@
      (mat-requires (openssl websockets)
        (call-with-h2-tls-fixture
         16
-        (lambda (port command)
+        (lambda (port command certificate)
           (let* ([tls (make-tls-context 'client)]
-                 [http1 (http-open tls)] [http2 (http-open tls)] [high-water #f])
+                 [http1 (http-open tls)] [http2 (http-open tls)])
             (dynamic-wind
               void
               (lambda ()
-                (tls-context-load-ca-file! tls "/tmp/cspp-net-test-cert.pem")
+                (tls-context-load-ca-file! tls certificate)
                 (tls-context-set-verify! tls #t)
                 (http-client-version-set! http1 'http/1.1)
                 (http-client-version-set! http2 'h2)
-                (http-set-timeout! http1 2000)
-                (http-set-timeout! http2 2000)
+                (http-set-timeout! http1 (test-timeout 2000))
+                (http-set-timeout! http2 (test-timeout 2000))
                 (for-all
                  (lambda (round)
                    (and
@@ -214,23 +215,26 @@
                           (lambda (index)
                             (spawn-fiber
                              (lambda ()
-                               (channel-put! results
-                                 (guard (condition [else #f])
-                                   (let ([response
-                                          (http-get (if (even? index) http1 http2)
-                                            (format "https://127.0.0.1:~a/" port))])
-                                     (and (= 200 (http-response-status response))
-                                          (eq? (if (even? index) 'h1 'h2)
-                                               (http-response-version response))
-                                          (equal? (make-bytevector 10 120)
-                                                  (http-response-body response)))))))))
+                               (let ([response (http-get (if (even? index) http1 http2)
+                                                 (format "https://127.0.0.1:~a/" port))]
+                                     [version (if (even? index) 'h1 'h2)])
+                                 (unless (and (= 200 (http-response-status response))
+                                              (eq? version (http-response-version response))
+                                              (equal? (make-bytevector 10 120)
+                                                      (http-response-body response)))
+                                   (error 'net-operation-fiber-live-mixed-stress
+                                     "unexpected response" round index (http-response-status response)
+                                     (http-response-version response) (http-response-body response)))
+                                 (channel-put! results #t)))))
                           (iota 8))
                          (for-all (lambda (_) (channel-get results)) (iota 8)))))
                     (let ([metrics (net-operation-event-pool-metrics)])
-                      (unless high-water (set! high-water (vector-ref metrics 2)))
-                      (and (fxzero? (vector-ref metrics 0))
-                           (fxzero? (vector-ref metrics 1))
-                           (fx<= (vector-ref metrics 2) 8)))))
+                      (unless (and (fxzero? (vector-ref metrics 0))
+                                   (fxzero? (vector-ref metrics 1))
+                                   (fx<= (vector-ref metrics 2) 8))
+                        (error 'net-operation-fiber-live-mixed-stress
+                          "unexpected waiter pool usage" round metrics))
+                      #t)))
                  (iota 8)))
               (lambda () (http-close http1) (http-close http2) (close-tls-context tls))))))))
 
@@ -248,7 +252,7 @@
              void
              (lambda ()
                (http-client-version-set! client 'h2)
-               (http-set-timeout! client 3000)
+               (http-set-timeout! client (test-timeout 3000))
                (let ([operation
                       (http-send/nonblocking client
                         (make-http-request 'get
@@ -258,10 +262,10 @@
                     (let ([results (make-channel)]
                           [registration-deadline
                            (add-duration (current-time 'time-monotonic)
-                                         (make-time 'time-duration 0 2))])
+                                         (make-time 'time-duration 0 (test-timeout 2)))])
                       (spawn-fiber
                        (lambda ()
-                         (fiber-milisleep 8000)
+                         (fiber-milisleep (test-timeout 8000))
                          (error 'fiber-http "interruption did not resume the waiter")))
                       (spawn-fiber
                        (lambda ()

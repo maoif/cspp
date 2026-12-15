@@ -3,6 +3,7 @@
         (cspp format json5))
 
 (load "tools/package-release.ss")
+(load "tests/mat.sls")
 
 (define check
   (lambda (value message)
@@ -29,28 +30,29 @@
              (string-append "-L" external) (string-append "-Wl,-rpath," external)
              "-o" (string-append external "/lib" name ".so") libraries))))
 
+(define-mat-fixture release-package-installation clause
+  (lambda (fixture)
+    (let* ([root (path-build (mat-fixture-directory fixture) "package'test")]
+           [prefix (path-build root "installed")]
+           [external (path-build root "external")])
+      (mkdirs (string-append prefix "/bin"))
+      (mkdirs (string-append prefix "/lib"))
+      (mkdirs external)
+      (compile-fixture root external "leaf" "int leaf(void) { return 42; }" '())
+      (compile-fixture root external "middle"
+                       "extern int leaf(void); int middle(void) { return leaf(); }"
+                       '("-lleaf"))
+      (write-string! (string-append root "/main.c")
+                     "extern int middle(void); int main(void) { return middle() != 42; }")
+      (pkg-command "cc" (string-append root "/main.c") (string-append "-L" external)
+                   "-lmiddle" (string-append "-Wl,-rpath," external)
+                   "-o" (string-append prefix "/bin/probe"))
+      (list root prefix external))))
+
 (define with-fixture
   (lambda (procedure)
-    (let* ([root (pkg-trim (pkg-command "mktemp" "-d" "/tmp/cspp-package-test.'XXXXXXXX"))]
-           [prefix (string-append root "/installed")]
-           [external (string-append root "/external")])
-      (dynamic-wind
-        (lambda () (void))
-        (lambda ()
-          (mkdirs (string-append prefix "/bin"))
-          (mkdirs (string-append prefix "/lib"))
-          (mkdirs external)
-          (compile-fixture root external "leaf" "int leaf(void) { return 42; }" '())
-          (compile-fixture root external "middle"
-                           "extern int leaf(void); int middle(void) { return leaf(); }"
-                           '("-lleaf"))
-          (write-string! (string-append root "/main.c")
-                         "extern int middle(void); int main(void) { return middle() != 42; }")
-          (pkg-command "cc" (string-append root "/main.c") (string-append "-L" external)
-                       "-lmiddle" (string-append "-Wl,-rpath," external)
-                       "-o" (string-append prefix "/bin/probe"))
-          (procedure root prefix external))
-        (lambda () (file-removetree root))))))
+    (mat-with-fixtures ([installation (release-package-installation)])
+      (apply procedure installation))))
 
 ;; Indirect dependencies must survive removal of their original files and package relocation.
 (with-fixture

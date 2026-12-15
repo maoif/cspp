@@ -15,7 +15,11 @@
 
 ;(eval-when (compile load eval) (current-expand sc-expand))
 (import (only (cspp optional-library) optional-library-info optional-library-available?)
-        (cspp utils))
+        (cspp utils)
+        (cspp file)
+        (cspp system process))
+
+(load (if (file-exists? "test-timeout.ss") "test-timeout.ss" "tests/test-timeout.ss"))
 
 (eval-when (load eval)
   (define mat-requires-transform
@@ -80,12 +84,332 @@
 (define mat-output (make-parameter (current-output-port)))
 (define mat-verbose (make-parameter #f))
 
+#|proc:mat-failed?
+The `mat-failed?` parameter returns whether MAT has reported a failure.
+An optional boolean `failed?` sets the flag. Parameterize it to isolate a nested MAT run.
+|#
+(define mat-failed?
+  (make-parameter #f (lambda (failed?) (pcheck ([boolean? failed?]) failed?))))
+
 #|proc:mat-skipped
 The `mat-skipped` parameter returns the number of skipped clauses in the current test run.
 An optional natural-number `count` sets the counter; parameterize it to isolate a nested run.
 |#
 (define mat-skipped
   (make-parameter 0 (lambda (count) (pcheck ([natural? count]) count))))
+
+(define-record-type mat-fixture-scope
+  (fields (immutable instances) (mutable cleanups)))
+
+(define mat-fixture-file-scope (make-parameter #f))
+(define mat-fixture-group-scope (make-parameter #f))
+(define mat-fixture-clause-scope (make-parameter #f))
+(define mat-fixture-setup-lifetime (make-parameter 'clause))
+(define mat-fixture-context (make-parameter '()))
+(define-condition-type &mat-fixture-failure &condition
+  make-mat-fixture-failure mat-fixture-failure?)
+
+(define mat-report-fixture-failure
+  (lambda (name phase context problem)
+    (mat-failed? #t)
+    (fprintf (mat-output) "Error in fixture ~s ~a" name phase)
+    (unless (null? context)
+      (apply fprintf (mat-output) " in mat ~s clause ~s" context))
+    (display ": " (mat-output))
+    (display-condition problem (mat-output))
+    (newline (mat-output))
+    (flush-output-port (mat-output))
+    (condition (make-mat-fixture-failure)
+               (make-error)
+               (make-message-condition (format "fixture ~s ~a failed" name phase)))))
+
+(define call-with-mat-fixture-cleanup
+  (lambda (name procedure cleanup)
+    (let ([entered? #f] [raising? #f])
+      (dynamic-wind
+        (lambda ()
+          (when entered?
+            (raise (mat-report-fixture-failure name 're-entry (mat-fixture-context)
+                     (make-message-condition "fixture extent has already ended"))))
+          (set! entered? #t))
+        (lambda ()
+          (with-exception-handler
+            (lambda (problem)
+              ;; If the outer handler escapes, cleanup preserves the original condition.
+              (set! raising? #t)
+              (call-with-values (lambda () (raise-continuable problem))
+                (lambda results
+                  (set! raising? #f)
+                  (apply values results))))
+            procedure))
+        (lambda ()
+          ;; A rejected continuation transfer from cleanup raises during unwinding.
+          (let ([failure (guard (problem [raising? #f]) (cleanup))])
+            (when (and failure (not raising?))
+              (raise failure))))))))
+
+(define mat-unwind-fixtures!
+  (lambda (scope saved-cleanups)
+    (let loop ([failure #f])
+      (let ([cleanups (mat-fixture-scope-cleanups scope)])
+        (if (eq? cleanups saved-cleanups)
+            failure
+            (let ([returned? #f])
+              (mat-fixture-scope-cleanups-set! scope (cdr cleanups))
+              (let ([problem
+                     (call-with-mat-fixture-cleanup 'mat-fixture-cleanup!
+                       (lambda ()
+                         (let ([result ((car cleanups))])
+                           (set! returned? #t)
+                           result))
+                       (lambda ()
+                         (and (not returned?)
+                              (let ([escape-failure
+                                     (mat-report-fixture-failure
+                                       'mat-fixture-cleanup! 'escape (mat-fixture-context)
+                                       (make-message-condition
+                                         "cleanup callback escaped through a continuation"))])
+                                (loop (or failure escape-failure))))))])
+                (loop (or failure problem)))))))))
+
+(define call-with-mat-fixture-scope
+  (lambda (parameter procedure)
+    (let ([scope (make-mat-fixture-scope (make-eq-hashtable) '())])
+      (parameterize ([parameter scope])
+        (call-with-mat-fixture-cleanup 'mat-with-fixtures
+          procedure
+          (lambda () (mat-unwind-fixtures! scope '())))))))
+
+#|proc:mat-load-test-file
+The `mat-load-test-file` procedure loads the test object at `path` in a fresh file fixture
+scope, releases that scope's resources on exit, and returns the result of loading the object.
+|#
+(define mat-load-test-file
+  (lambda (path)
+    (pcheck ([string? path])
+      (call-with-mat-fixture-scope mat-fixture-file-scope (lambda () (load path))))))
+
+#|proc:mat-fixture-cleanup!
+The `mat-fixture-cleanup!` procedure registers `cleanup` with the active setup's `fixture`
+registrar. The zero-argument `cleanup` procedure releases a resource and its result is ignored.
+Register each resource as soon as setup acquires it. This procedure returns an unspecified value.
+Cleanup callbacks must return or raise a condition. Capturing or invoking continuations
+in a cleanup callback is prohibited. An escaping callback fails the fixture after the
+remaining cleanups run. An existing body condition takes precedence over cleanup failures.
+|#
+(define mat-fixture-cleanup!
+  (lambda (fixture cleanup)
+    (pcheck ([procedure? fixture cleanup])
+      (fixture cleanup))))
+
+#|macro:define-mat-fixture
+The `define-mat-fixture` macro defines `(define-mat-fixture id scope setup)`.
+`scope` is `clause`, `mat`, or `file`. The `setup` procedure takes a cleanup registrar
+followed by any arguments and returns one fixture value. Shared fixtures take no arguments.
+Setup is lazy and its registered cleanups run in reverse order at the end of the scope.
+Shared fixture setup may acquire fixtures of the same or a wider scope.
+Failed setup rolls back new acquisitions in the same scope. Successful acquisitions in a
+wider scope remain owned by that scope.
+|#
+(define-syntax define-mat-fixture
+  (lambda (form)
+    (syntax-case form ()
+      [(_ id scope setup)
+       (and (identifier? #'id) (memq (syntax->datum #'scope) '(clause mat file)))
+       #'(define id (mat-make-fixture 'id 'scope setup))])))
+
+(define mat-setup-fixture
+  (lambda (name key scope setup arguments context)
+    (let ([saved-cleanups (mat-fixture-scope-cleanups scope)]
+          [setting-up? #t]
+          [commit? #f])
+      (define (push-cleanup! cleanup)
+        (mat-fixture-scope-cleanups-set! scope
+          (cons cleanup (mat-fixture-scope-cleanups scope))))
+      (define (register! cleanup)
+        (unless setting-up?
+          (error name "fixture cleanup registration has ended"))
+        (push-cleanup!
+          (lambda ()
+            (guard (problem [else (mat-report-fixture-failure name 'cleanup context problem)])
+              (cleanup)
+              #f))))
+      (call-with-mat-fixture-cleanup name
+        (lambda ()
+          (let ([value (apply setup register! arguments)])
+            (when key
+              (let ([instances (mat-fixture-scope-instances scope)])
+                (hashtable-set! instances key value)
+                (push-cleanup! (lambda () (hashtable-delete! instances key) #f))))
+            (set! commit? #t)
+            value))
+        (lambda ()
+          (set! setting-up? #f)
+          ;; Roll back nested acquisitions in this scope along with this setup.
+          (and (not commit?) (mat-unwind-fixtures! scope saved-cleanups)))))))
+
+(define mat-fixture-lifetime-rank
+  (lambda (lifetime)
+    (case lifetime
+      [(clause) 0]
+      [(mat) 1]
+      [(file) 2])))
+
+(define mat-make-fixture
+  (lambda (name lifetime setup)
+    (let ([key (and (not (eq? lifetime 'clause)) (gensym))])
+      (lambda (get-arguments)
+        (let ([context (mat-fixture-context)])
+          (guard (problem
+                  [(mat-fixture-failure? problem) (raise problem)]
+                  [else (raise (mat-report-fixture-failure name 'setup context problem))])
+            (let ([scope (case lifetime
+                           [(file) (mat-fixture-file-scope)]
+                           [(mat) (mat-fixture-group-scope)]
+                           [(clause) (mat-fixture-clause-scope)])])
+              (unless scope (error name "no active fixture scope" lifetime))
+              (when (fx< (mat-fixture-lifetime-rank lifetime)
+                         (mat-fixture-lifetime-rank (mat-fixture-setup-lifetime)))
+                (error name "shorter-lived fixture dependency"
+                       lifetime (mat-fixture-setup-lifetime)))
+              (let ([instances (mat-fixture-scope-instances scope)]
+                    [arguments (get-arguments)])
+                (when (and key (pair? arguments))
+                  (error name "shared fixtures take no arguments" lifetime))
+                (if (and key (hashtable-contains? instances key))
+                    (hashtable-ref instances key #f)
+                    (parameterize ([mat-fixture-setup-lifetime lifetime])
+                      (mat-setup-fixture name key scope setup arguments context)))))))))))
+
+#|macro:mat-with-fixtures
+The `mat-with-fixtures` macro evaluates `(mat-with-fixtures ([name (id arg ...)] ...) body)`.
+It acquires fixtures left to right and binds their values to distinct `name` identifiers.
+Each `arg` can refer to earlier bindings. The form returns the single body's values.
+A direct MAT clause can use an expected-condition form as its body.
+Argument and cleanup failures are fixture failures. All registered cleanups run on scope exit.
+Invoking a continuation that would re-enter an exited fixture scope raises a fixture failure.
+The same restriction applies to completed setup and cleanup callbacks.
+|#
+(define-syntax mat-with-fixtures
+  (lambda (form)
+    (syntax-case form ()
+      [(_ ([name (id arg ...)] ...) body)
+       (and (for-all identifier? #'(name ...))
+            (for-all identifier? #'(id ...))
+            (let distinct? ([names #'(name ...)])
+              (or (null? names)
+                  (and (not (exists (lambda (name) (bound-identifier=? name (car names)))
+                                    (cdr names)))
+                       (distinct? (cdr names))))))
+       #'(call-with-mat-fixture-scope mat-fixture-clause-scope
+           (lambda () (let* ([name (id (lambda () (list arg ...)))] ...) body)))])))
+
+#|proc:mat-fixture-worker!
+The `mat-fixture-worker!` procedure starts a thread running the zero-argument `run` procedure.
+The active setup's `fixture` registrar calls the zero-argument `stop` procedure to unblock
+the worker on scope exit, joins it, and reports any condition raised by `run`. The `stop`
+procedure must leave the worker able to exit even if it raises a condition. The result is
+unspecified. The return values of `run` and `stop` are ignored.
+|#
+(define mat-fixture-worker!
+  (lambda (fixture run stop)
+    (pcheck ([procedure? fixture run stop])
+      (let* ([failure '()]
+             [worker (fork-thread
+                       (lambda ()
+                         (guard (problem [else (set! failure (list problem))])
+                           (run))))])
+        (mat-fixture-cleanup! fixture
+          (lambda ()
+            (dynamic-wind void stop (lambda () (thread-join worker)))
+            (when (pair? failure) (raise (car failure)))))))))
+
+#|proc:mat-fixture-spawn
+The `mat-fixture-spawn` procedure starts executable `program` with string-list `arguments`
+and the `options` alist accepted by `process-spawn`. It returns the child process.
+The active setup's `fixture` registrar owns forced termination, reaping and port closure.
+Register any protocol-specific shutdown after this procedure returns.
+|#
+(define mat-fixture-spawn
+  (lambda (fixture program arguments options)
+    (pcheck ([procedure? fixture] [string? program] [list? arguments options])
+      (let ([child (process-spawn program arguments options)])
+        (mat-fixture-cleanup! fixture
+          (lambda ()
+            (dynamic-wind
+              void
+              (lambda ()
+                (process-kill child 9)
+                (process-wait child))
+              (lambda () (process-close-ports! child)))))
+        child))))
+
+#|proc:mat-fixture-directory
+The `mat-fixture-directory` procedure creates a private directory, registers its removal
+with the active setup's `fixture` registrar, and returns the absolute directory path.
+|#
+(define mat-fixture-directory
+  (lambda (fixture)
+    (pcheck ([procedure? fixture])
+      (let* ([parent (or (getenv "MAT_FIXTURE_WORKSPACE") (getenv "TMPDIR") "/tmp")]
+             [template (path-build (if (path-absolute? parent)
+                                       parent
+                                       (path-build (current-directory) parent))
+                                   "mat-fixture.XXXXXXXX")]
+             [result (process-capture/check mktemp "-d" "--" (begin template))]
+             [path (process-result-stdout result)])
+        ;; Remove exactly mktemp's trailing newline, including when the parent ends in spaces.
+        (let ([directory (substring path 0 (fx1- (string-length path)))])
+          (mat-fixture-cleanup! fixture (lambda () (file-removetree directory #t)))
+          directory)))))
+
+(define mat-shell-quote
+  (lambda (text)
+    (call-with-string-output-port
+      (lambda (port)
+        (write-char #\' port)
+        (string-for-each
+          (lambda (character)
+            (if (char=? character #\')
+                (display "'\\''" port)
+                (write-char character port)))
+          text)
+        (write-char #\' port)))))
+
+#|proc:mat-fixture-compile-c
+The `mat-fixture-compile-c` procedure builds C `source` as `name` in a private directory
+owned by the active setup's `fixture` registrar. Pass `#t` for `shared?` to build a shared
+object. `backend` is `#f`, `openssl`, or `websockets`. `extra-libs` is a list of linker
+arguments. The procedure returns the compiled artifact's absolute path.
+|#
+(define mat-fixture-compile-c
+  (lambda (fixture source name shared? backend extra-libs)
+    (pcheck ([procedure? fixture] [string? source name] [boolean? shared?]
+             [(lambda (value) (memq value '(#f openssl websockets))) backend]
+             [(lambda (value) (and (list? value) (for-all string? value))) extra-libs])
+      (let* ([compiler (or (getenv "MAT_FIXTURE_CC")
+                           (error 'mat-fixture-compile-c "run the suite through make test"))]
+             [output (path-build (mat-fixture-directory fixture) name)]
+             [backend-option
+              (lambda (suffix)
+                (or (and backend
+                         (getenv (string-append "MAT_FIXTURE_"
+                                   (string-upcase (symbol->string backend)) "_" suffix)))
+                    ""))]
+             [command
+              (format "~a ~a ~a -Wall -Wextra -O2 ~a ~a -o ~a ~a ~a ~a"
+                compiler (or (getenv "MAT_FIXTURE_CPPFLAGS") "") (backend-option "CFLAGS")
+                (if shared? "-fPIC -shared" "") (mat-shell-quote source) (mat-shell-quote output)
+                (or (getenv "MAT_FIXTURE_LDFLAGS") "") (backend-option "LIBS")
+                (apply string-append
+                  (map (lambda (argument) (string-append " " (mat-shell-quote argument)))
+                       extra-libs)))]
+             [result (process-capture-shell (begin command) :stderr stdout)])
+        (unless (process-exit-success? (process-result-status result))
+          (error 'mat-fixture-compile-c "compiler failed" source (process-result-stdout result)))
+        output))))
+
+(define mat-fixture-body (make-parameter #f))
 
 (let ()
 
@@ -181,6 +505,9 @@ An optional natural-number `count` sets the counter; parameterize it to isolate 
           (parameterize ([reset-handler (lambda () (k blob))])
             (with-exception-handler
               (lambda (c)
+                (when (mat-fixture-failure? c)
+                  (set! blob 'fixture-failed)
+                  (reset))
                 (let ([t (condition-type c)])
                   (when (or (eq? expect 'warning) (not (eq? t 'warning)))
                     (set! blob (cons t (condition-message (sanitize-condition c))))
@@ -193,6 +520,7 @@ An optional natural-number `count` sets the counter; parameterize it to isolate 
 
 (define mat-error
   (lambda (src message . args)
+    (mat-failed? #t)
     (let ([msg (apply format message args)])
      ; strip out newlines so when we grep we get the whole message
       (do ([i 0 (+ i 1)])
@@ -253,6 +581,53 @@ An optional natural-number `count` sets the counter; parameterize it to isolate 
           (current-transcoder))
         (lambda (ip) (get-source-table! ip ct +))))))
 
+(define run-mat-clause
+  (lambda (clause source name count)
+    (define (expected expression)
+      (and (list? expression) (= (length expression) 2)
+           (memq (car expression) '(sanitized-error? error? warning?))
+           (car expression)))
+    (let* ([wrapped? (and (list? clause) (= (length clause) 3)
+                          (eq? (car clause) 'mat-with-fixtures))]
+           [body (if wrapped? (caddr clause) clause)]
+           [kind (expected body)]
+           [expect (and kind (if (eq? kind 'warning?) 'warning 'error))])
+      (define (run thunk)
+        (mat-one-exp expect thunk (eq? kind 'sanitized-error?)))
+      (if (and (= (optimize-level) 3) (eq? expect 'error))
+          (fprintf (mat-output) "Ignoring error check at optimization level 3.~%")
+          (let ([ans
+                 (cond
+                   [(and wrapped? expect)
+                    (let ([result #f])
+                      (let ([outer
+                             (parameterize
+                               ([mat-fixture-body
+                                 (lambda (thunk) (set! result (run thunk)) #t)])
+                               (mat-one-exp #f
+                                 (lambda ()
+                                   (eval `(mat-with-fixtures ,(cadr clause)
+                                            ((mat-fixture-body)
+                                             (lambda () ,(cadr body))))))
+                                 #f))])
+                        ;; Teardown has reported its own failure. Keep the body diagnostic too.
+                        (if (and result (memq outer '(true fixture-failed))) result outer)))]
+                   [expect (run (lambda () (eval (cadr body))))]
+                   [else (run (lambda () (eval clause)))])])
+            (cond
+              [(eq? ans 'fixture-failed) (void)]
+              [(and (pair? ans) expect (eq? (car ans) expect))
+               (fprintf (mat-output) "Expected ~s in mat ~s: \"~a\".~%"
+                 expect name (ununicode (cdr ans)))]
+              [(pair? ans)
+               (mat-error source "Error in mat ~s clause ~s: ~s" name count (cdr ans))]
+              [(or expect (eq? ans 'false))
+               (mat-error source "Bug in mat ~s clause ~s" name count)]
+              [(eq? ans 'true) (void)]
+              [else
+               (mat-error source "Bug (nonboolean, nonstring return value) in mat ~s clause ~s"
+                 name count)]))))))
+
 (set! coverage-table (make-parameter #f))
 
 (set! mat-file
@@ -286,7 +661,9 @@ An optional natural-number `count` sets the counter; parameterize it to isolate 
             (dynamic-wind
                 (lambda () #f)
                 (lambda ()
-                  (let ([go (lambda () (mat-load ifn))] [universe-ct (coverage-table)])
+                  (let ([go (lambda ()
+                              (call-with-mat-fixture-scope mat-fixture-file-scope
+                                (lambda () (mat-load ifn))))] [universe-ct (coverage-table)])
                     (if universe-ct
                         (let-values ([(ct . ignore) (with-profile-tracker go)])
                           (store-coverage universe-ct ct (format "~a.covout" mat)))
@@ -330,72 +707,35 @@ An optional natural-number `count` sets the counter; parameterize it to isolate 
        (fprintf (mat-output) "~%Starting mat ~s.~%" name))
      ; release counters for reclaimed code objects between mat groups to reduce gc time
      (when (compile-profile) (profile-release-counters))
-     (do ([clauses clauses (cdr clauses)]
-          [count 1 (+ count 1)])
-       ((null? clauses) 'done)
-       (let* ([raw-clause (caar clauses)]
-              [source (cadar clauses)]
-              [requires? (and (list? raw-clause) (= (length raw-clause) 3)
-                              (eq? (car raw-clause) 'mat-requires-clause))]
-              [clause (if requires? (caddr raw-clause) raw-clause)]
-              [missing
-               (if requires?
-                   (filter
-                    (lambda (library)
-                      (not (optional-library-available? (optional-library-info library))))
-                    (cadr raw-clause))
-                   '())])
-         (with-exception-handler
-           (lambda (c)
-             (if (warning? c)
-                 (raise-continuable c)
-                 (begin
-                   (fprintf (mat-output) "Error printing mat clause: ")
-                   (display-condition c (mat-output))
-                   (reset))))
-           (lambda ()
+     (call-with-mat-fixture-scope mat-fixture-group-scope
+       (lambda ()
+         (do ([clauses clauses (cdr clauses)]
+              [count 1 (+ count 1)])
+           ((null? clauses) 'done)
+           (let* ([raw-clause (caar clauses)]
+                  [source (cadar clauses)]
+                  [requires? (and (pair? raw-clause)
+                                  (eq? (car raw-clause) 'mat-requires-clause))]
+                  [clause (if requires? (caddr raw-clause) raw-clause)]
+                  [missing (if requires?
+                               (filter
+                                 (lambda (library)
+                                   (not (optional-library-available?
+                                          (optional-library-info library))))
+                                 (cadr raw-clause))
+                               '())])
              (when (mat-verbose)
                (pretty-print clause (mat-output))
-               (flush-output-port (mat-output)))))
-         (if (pair? missing)
-             (begin
-               (mat-skipped (fx1+ (mat-skipped)))
-               (fprintf (mat-output)
-                        "Skipped mat ~s clause ~s: requires optional library ~s~%"
-                        name count missing))
-             (if (and (list? clause)
-                  (= (length clause) 2)
-                  (memq (car clause) '(sanitized-error? error? warning?)))
-             (let ([expect (case (car clause) [(sanitized-error? error?) 'error] [(warning?) 'warning])])
-               (if (and (= (optimize-level) 3) (eq? expect 'error))
-                   (fprintf (mat-output) "Ignoring error check at optimization level 3.~%")
-                   (let ([ans (mat-one-exp expect (lambda () (eval (cadr clause))) (eq? (car clause) 'sanitized-error?))])
-                     (cond
-                       [(and (pair? ans) (eq? (car ans) expect))
-                        (fprintf (mat-output)
-                          "Expected ~s in mat ~s: \"~a\".~%"
-                          expect name (ununicode (cdr ans)))]
-                       [else
-                         (mat-error source "Bug in mat ~s clause ~s" name count)]))))
-             (let ([ans (mat-one-exp #f (lambda () (eval clause)) #f)])
-               (cond
-                 [(pair? ans)
-                  (mat-error source
-                    "Error in mat ~s clause ~s: \"~a\""
-                    name
-                    count
-                    (cdr ans))]
-                 [(eq? ans 'false)
-                  (mat-error source
-                    "Bug in mat ~s clause ~s"
-                    name
-                    count)]
-                 [(eq? ans 'true) (void)]
-                 [else
-                  (mat-error source
-                    "Bug (nonboolean, nonstring return value) in mat ~s clause ~s"
-                    name
-                    count)]))))))]))
+               (flush-output-port (mat-output)))
+             (if (pair? missing)
+                 (begin
+                   (mat-skipped (fx1+ (mat-skipped)))
+                   (fprintf (mat-output)
+                     "Skipped mat ~s clause ~s: requires optional library ~s~%"
+                     name count missing))
+                 (parameterize ([mat-fixture-context (list name count)])
+                   (run-mat-clause clause source name count)))))))]))
+
 
  );let
 

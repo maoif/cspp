@@ -20,21 +20,21 @@
 (define test-root
   (path-parent (path-parent (path-build (current-directory) (car (command-line))))))
 
+(load (path-build test-root "tests/test-timeout.ss"))
+
 (define run-case
-  (lambda (mode)
-    (let* ([fixture (cond [(string=? mode "tilde-lookup-gc") "system-lookup-fixture.so"]
-                          [(string=? mode "native-allocation-errors")
-                           "system-allocation-fixture.so"]
-                          [else #f])]
-           [command (format "exec ~a setsid ~a --script=~a ~a"
-                           (if fixture
-                               (string-append "env LD_PRELOAD="
-                                 (shell-quote
-                                   (path-build test-root (string-append "tests/" fixture))))
-                               "")
-                           (shell-quote (path-build test-root "cspp"))
-                           (shell-quote (path-build test-root "tests/system-runtime.ss"))
-                           (shell-quote mode))])
+  (lambda (library mode)
+    ;; The loader splits LD_PRELOAD on spaces and colons after shell parsing.
+    (let* ([prefix (if (string=? library "")
+                       "exec setsid"
+                       (format "cd ~a && exec setsid env LD_PRELOAD=~a"
+                               (shell-quote (path-parent library))
+                               (shell-quote (string-append "./" (path-last library)))))]
+           [command (format "~a ~a --script=~a ~a"
+                            prefix
+                            (shell-quote (path-build test-root "cspp"))
+                            (shell-quote (path-build test-root "tests/system-runtime.ss"))
+                            (shell-quote mode))])
       (let-values ([(input output errors pid) (open-process-ports command 'block #f)])
         (dynamic-wind
           void
@@ -45,9 +45,10 @@
             ;; Concurrent environment growth and 300 process launches can exceed that on CI.
             (let ([status (make-bytevector 4 0)]
                   [deadline (+ (clock-ms)
-                               (cond [(string=? mode "environment-race") 60000]
-                                     [(string=? mode "loader-list-race") 30000]
-                                     [else 15000]))])
+                               (test-timeout
+                                 (cond [(string=? mode "environment-race") 60000]
+                                       [(string=? mode "loader-list-race") 30000]
+                                       [else 15000])))])
               (let loop ()
                 (let ([result (native-wait pid status 1)])
                   (cond
@@ -70,4 +71,5 @@
             (for-each (lambda (port) (unless (port-closed? port) (close-port port)))
                       (list input output errors))))))))
 
-(for-each run-case (cdr (command-line)))
+(let ([arguments (command-line-arguments)])
+  (for-each (lambda (mode) (run-case (car arguments) mode)) (cdr arguments)))

@@ -7,6 +7,7 @@
 (net-example-help! 'verify-ftp-sftp-scp "Verify loopback transfers. Positional arguments: SOURCE FTP-DOWNLOAD SFTP-DOWNLOAD SCP-DOWNLOAD.")
 
 
+(load "mat.sls")
 (load "net-common.ss")
 (load "net-ftp-common.ss")
 (load "net-ssh-common.ss")
@@ -30,11 +31,8 @@
 
 (define verify-ftp!
   (lambda (source-path downloaded-path)
-    (let-values ([(root port stop-server) (start-ftp-test-server)])
-      (dynamic-wind
-        void
-        (lambda ()
-          (let ([transcript
+    (with-ftp-test-server (root port)
+      (let ([transcript
                  (format
                   "pwd\nls\nmkdir /verify\nput ~a /verify/source.bin\n~
                    get /verify/source.bin ~a\nrename /verify/source.bin /verify/renamed.bin\n~
@@ -44,16 +42,12 @@
              transcript
              (lambda (input output)
                (run-ftp-client "127.0.0.1" port "user" "pass" input output)))
-            (verify-same-digest! 'ftp source-path downloaded-path)))
-        stop-server))))
+            (verify-same-digest! 'ftp source-path downloaded-path)))))
 
 (define verify-sftp!
   (lambda (source-path downloaded-path)
-    (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-      (dynamic-wind
-        void
-        (lambda ()
-          (with-env
+    (with-ssh-test-server (remote-root home port user)
+      (with-env
            "HOME" home
            (lambda ()
              (let* ([remote-directory (string-append remote-root "/verify")]
@@ -71,16 +65,12 @@
                 transcript
                 (lambda (input output)
                   (run-sftp-client "127.0.0.1" port user private-key input output)))
-               (verify-same-digest! 'sftp source-path downloaded-path)))))
-        stop-server))))
+               (verify-same-digest! 'sftp source-path downloaded-path)))))))
 
 (define verify-scp!
   (lambda (source-path downloaded-path)
-    (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-      (dynamic-wind
-        void
-        (lambda ()
-          (with-env
+    (with-ssh-test-server (remote-root home port user)
+      (with-env
            "HOME" home
            (lambda ()
              (let ([ssh (ssh-open "127.0.0.1" port user)])
@@ -97,8 +87,7 @@
                          (scp-download scp remote-path downloaded-path default-transfer-policy)
                          (verify-same-digest! 'scp source-path downloaded-path))
                        (lambda () (scp-close scp)))))
-                 (lambda () (ssh-close ssh)))))))
-        stop-server))))
+                 (lambda () (ssh-close ssh)))))))))
 
 (let ([argument* (command-line-arguments)])
   (unless (= (length argument*) 4)

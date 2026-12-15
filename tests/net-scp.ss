@@ -25,9 +25,7 @@
 
 (define run-net-scp-basic-test
   (lambda (remote-root home port user)
-    (let ([local-root (format "/tmp/cspp-net-scp-basic-~a" port)])
-      (when (file-exists? local-root)
-        (file-removetree local-root #f))
+    (let ([local-root (path-build (path-parent remote-root) "local")])
       (mkdirs local-root)
       (dynamic-wind
         void
@@ -90,9 +88,7 @@
 
 (define run-net-scp-nonblocking-test
   (lambda (remote-root home port user)
-    (let ([local-root (format "/tmp/cspp-net-scp-nonblocking-~a" port)])
-      (when (file-exists? local-root)
-        (file-removetree local-root #f))
+    (let ([local-root (path-build (path-parent remote-root) "local")])
       (mkdirs local-root)
       (dynamic-wind
         void
@@ -180,9 +176,7 @@
 
 (define run-net-scp-convenience-open-test
   (lambda (remote-root home port user)
-    (let ([local-root (format "/tmp/cspp-net-scp-open-~a" port)])
-      (when (file-exists? local-root)
-        (file-removetree local-root #f))
+    (let ([local-root (path-build (path-parent remote-root) "local")])
       (mkdirs local-root)
       (dynamic-wind
         void
@@ -245,19 +239,14 @@
 
 (mat net-scp
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-scp-basic-test remote-root home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-scp-basic-test remote-root home port user))))
 
 (mat net-scp-metadata-and-policy
      (mat-requires (ssh)
        (with-test-scp-session
         (lambda (session remote-root)
-          (let ([local-path "/tmp/cspp-net-scp-policy.txt"])
+          (let ([local-path (path-build (path-parent remote-root) "policy.txt")])
             (dynamic-wind
               (lambda () (write-u8vec! local-path (string->utf8 "keep")))
               (lambda ()
@@ -293,39 +282,24 @@
 
 (mat net-scp-nonblocking
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-scp-nonblocking-test remote-root home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-scp-nonblocking-test remote-root home port user))))
 
 (mat net-scp-convenience-open
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-scp-convenience-open-test remote-root home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-scp-convenience-open-test remote-root home port user))))
 
 (mat net-scp-closed-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-scp-closed-session-test home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-scp-closed-session-test home port user))))
 
 (mat net-scp-policy-progress
      (mat-requires (ssh)
        (with-test-scp-session
         (lambda (session remote-root)
-          (let* ([local (format "/tmp/cspp-scp-progress-~a" (get-process-id))]
+          (let* ([local (path-build (path-parent remote-root) "progress")]
                  [remote (string-append remote-root "/progress")]
                  [events '()]
                  [policy (make-transfer-policy
@@ -357,7 +331,7 @@
      (mat-requires (ssh)
        (with-test-scp-session
         (lambda (session remote-root)
-          (let* ([local (format "/tmp/cspp-scp-batch-cleanup-~a" (get-process-id))]
+          (let* ([local (path-build (path-parent remote-root) "batch-cleanup")]
                  [source (string-append local "/source")]
                  [output (string-append local "/output")]
                  [remote (string-append remote-root "/batch-cleanup")]
@@ -396,7 +370,7 @@
      (mat-requires (ssh)
        (with-test-scp-session
         (lambda (session remote-root)
-          (let* ([local (format "/tmp/cspp-scp-progress-stat-~a" (get-process-id))]
+          (let* ([local (path-build (path-parent remote-root) "progress-stat")]
                  [source (string-append local "/source")]
                  [output (string-append local "/output")]
                  [remote (string-append remote-root "/progress-stat")]

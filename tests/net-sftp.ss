@@ -27,13 +27,8 @@
 
 (mat net-sftp
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-sftp-test remote-root home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-sftp-test remote-root home port user))))
 
 (mat net-sftp-attributes
      (mat-requires (ssh)
@@ -84,75 +79,46 @@
      (mat-requires (ssh)
        (with-test-sftp-session
         (lambda (session remote-root)
-          (let ([source "/tmp/cspp-net-sftp-tree-source"]
-                [dest "/tmp/cspp-net-sftp-tree-dest"]
-                [remote (string-append remote-root "/tree")])
-            (dynamic-wind
-              (lambda ()
-                (when (file-exists? source) (file-removetree source #f))
-                (when (file-exists? dest) (file-removetree dest #f))
-                (mkdirs (string-append source "/nested"))
-                (write-bytevector-file (string-append source "/top.txt")
-                                       (string->utf8 "top"))
-                (write-bytevector-file (string-append source "/nested/data.txt")
-                                       (string->utf8 "nested")))
-              (lambda ()
-                (sftp-upload-directory session source remote default-transfer-policy #t)
-                (sftp-download-directory session remote dest default-transfer-policy #t)
-                (and (equal? (read-u8vec (string-append dest "/top.txt"))
-                             (string->utf8 "top"))
-                     (equal? (read-u8vec (string-append dest "/nested/data.txt"))
-                             (string->utf8 "nested"))))
-              (lambda ()
-                (when (file-exists? source) (file-removetree source #f))
-                (when (file-exists? dest) (file-removetree dest #f))))))))
+          (let* ([local-root (path-parent remote-root)]
+                 [source (path-build local-root "source")]
+                 [dest (path-build local-root "dest")]
+                 [remote (path-build remote-root "tree")])
+            (mkdirs (path-build source "nested"))
+            (write-bytevector-file (path-build source "top.txt") (string->utf8 "top"))
+            (write-bytevector-file (string-append source "/nested/data.txt")
+                                   (string->utf8 "nested"))
+            (sftp-upload-directory session source remote default-transfer-policy #t)
+            (sftp-download-directory session remote dest default-transfer-policy #t)
+            (and (equal? (read-u8vec (path-build dest "top.txt")) (string->utf8 "top"))
+                 (equal? (read-u8vec (string-append dest "/nested/data.txt"))
+                         (string->utf8 "nested")))))))
 
      ;; Recursive SFTP upload rejects local symbolic links.
      (mat-requires (ssh)
        (with-test-sftp-session
         (lambda (session remote-root)
-          (let ([source "/tmp/cspp-net-sftp-link-source"])
-            (dynamic-wind
-              (lambda ()
-                (when (file-exists? source) (file-removetree source #f))
-                (mkdirs source)
-                (file-symlink "/tmp" (string-append source "/link")))
-              (lambda ()
-                (sftp-error-message-contains?
-                 "rejects symbolic links"
-                 (lambda ()
-                   (sftp-upload-directory session source
-                                          (string-append remote-root "/links")))))
-              (lambda ()
-                (when (file-exists? source) (file-removetree source #f)))))))))
+          (let ([source (path-build (path-parent remote-root) "source")])
+            (mkdirs source)
+            (file-symlink (path-build remote-root "nested") (path-build source "link"))
+            (sftp-error-message-contains?
+             "rejects symbolic links"
+             (lambda ()
+               (sftp-upload-directory session source (path-build remote-root "links")))))))))
 
 (mat net-sftp-nonblocking
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-sftp-nonblocking-test remote-root home port user))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-sftp-nonblocking-test remote-root home port user))))
 
 (mat net-sftp-timeout
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (run-net-sftp-timeout-test remote-root home port user sftp-net-error-timeout?))
-           (lambda ()
-             (stop-server))))))
+       (with-ssh-test-server (remote-root home port user)
+         (run-net-sftp-timeout-test remote-root home port user sftp-net-error-timeout?))))
 
 (mat net-sftp-timeout-validation
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -202,17 +168,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-read-size-validation
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -246,17 +207,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-open-closed-ssh-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -274,17 +230,12 @@
                         (lambda ()
                           (sftp-open session)))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-ops-closed-ssh-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -309,17 +260,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-close-file-closed-ssh-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -350,17 +296,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-input-port-read-closed-ssh-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -396,17 +337,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-output-port-write-closed-ssh-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -449,17 +385,12 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-sftp-port-ops-closed-file
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -522,6 +453,4 @@
                            (lambda ()
                              (sftp-close sftp))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))

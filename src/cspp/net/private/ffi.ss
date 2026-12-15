@@ -156,6 +156,7 @@
           ffi-net-grpc-server-open
           ffi-net-grpc-server-open-tls
           ffi-net-grpc-server-close
+          ffi-net-grpc-server-stop-serving
           ffi-net-grpc-unary-call
           ffi-net-grpc-unary-start
           ffi-net-grpc-unary-poll
@@ -682,6 +683,9 @@
   (define ffi-net-grpc-server-close
     (foreign-procedure __collect_safe
                        "cspp_net_grpc_server_close" (uptr) scheme-object))
+  (define ffi-net-grpc-server-stop-serving
+    (foreign-procedure __collect_safe
+                       "cspp_net_grpc_server_stop_serving" (uptr) scheme-object))
   (define ffi-net-grpc-unary-call
     (foreign-procedure "cspp_net_grpc_unary_call"
                        (uptr string ptr int int scheme-object int)

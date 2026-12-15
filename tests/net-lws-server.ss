@@ -3,6 +3,7 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-tls-fixture.ss")
 
 (mat net-lws-server-source-primary-failure
      ;; Error case: a length failure must survive a second exception from source cleanup.
@@ -12,7 +13,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (let ([operation (http-send/nonblocking client
                                 (make-http-request 'get (format "http://127.0.0.1:~a/" port)))])
                (set! connection (http-accept server))
@@ -38,7 +39,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (let ([operation (http-send/nonblocking client
                                 (make-http-request 'get (format "http://127.0.0.1:~a/" port)))])
                (set! connection (http-accept server))
@@ -65,12 +66,13 @@
     (let ([socket (open-socket 'inet 'stream)])
       (guard (condition [else (close-socket socket) (raise condition)])
         (net-operation-wait
-         (socket-connect/nonblocking socket (make-socket-address 'inet "127.0.0.1" port) 1000))
+         (socket-connect/nonblocking socket (make-socket-address 'inet "127.0.0.1" port)
+           (test-timeout 1000)))
         socket))))
 
 (define server-test-receive-until
   (lambda (socket marker)
-    (let loop ([text ""] [remaining 3000])
+    (let loop ([text ""] [remaining (test-timeout 3000)])
       (cond
        [(string-contains? text marker) text]
        [(fxzero? remaining) (error 'server-test-receive-until "response timed out" text)]
@@ -97,7 +99,7 @@
            void
            (lambda ()
              (http-client-version-set! client 'h2)
-             (http-set-timeout! client 200)
+             (http-set-timeout! client (test-timeout 200))
              (guard (condition [(condition? condition) #t] [else #f])
                (http-send client
                           (make-http-request 'get
@@ -143,7 +145,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1500)
+             (http-set-timeout! client (test-timeout 1500))
              (http-register-handler! server "/raised" (lambda (request) (error 'handler "failed")))
              (http-register-handler! server "/invalid" (lambda (request) #f))
              (http-register-handler! server "/ok"
@@ -187,7 +189,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1500)
+             (http-set-timeout! client (test-timeout 1500))
              (server-test-send partial "GET /incomplete HTTP/1.1\r\nHost:")
              (http-register-handler! server "/ready"
                (lambda (request) (make-http-response 200 "OK" '() "ready" '() 'h1)))
@@ -228,7 +230,7 @@
            (lambda ()
              (server-test-send socket
                "POST /chunks HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
-             (let loop ([remaining 1500])
+             (let loop ([remaining (test-timeout 1500)])
                (let ([answer (socket-recv/nonblocking socket 1024)])
                  (cond
                   [(eof-object? answer) (not (http-accept/nonblocking server))]
@@ -249,7 +251,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (http-register-handler! server "/stream"
                (lambda (request)
                  (make-http-response 200 "OK" '()
@@ -284,50 +286,51 @@
 
 (mat net-lws-server-live-http2-concurrent-streams
      (mat-requires (openssl websockets)
-       (let* ([port (reserve-loopback-port)]
-              [server-tls (make-test-http-verified-server-context)]
-              [client-tls (make-test-http-verified-client-context)]
-              [server (http-listen "127.0.0.1" port server-tls)]
-              [client (http-open client-tls)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (http-client-version-set! client 'h2)
-             (http-set-timeout! client 3000)
-             (let ([operations
-                    (map (lambda (path)
-                           (http-send/nonblocking client
-                             (make-http-request 'get (format "https://127.0.0.1:~a/~a" port path)) #f))
-                         '("first" "second"))])
-               (let loop ([connections '()] [remaining 2500])
-                 (for-each (lambda (operation)
-                             (if (eq? (net-operation-state operation) 'pending)
-                                 (net-operation-step! operation)
-                                 (net-operation-wait operation)))
-                           operations)
-                 (let* ([next (http-accept/nonblocking server)]
-                        [connections (if next (cons next connections) connections)])
-                   (cond
-                    [(fx= (length connections) 2)
-                     (for-each
-                      (lambda (connection)
-                        (http-read-request connection)
-                        (http-write-response connection
-                          (make-http-response 200 "OK" '() "concurrent" '() 'h2)))
-                      connections)
-                     (for-all (lambda (response)
-                                (and (eq? (http-response-version response) 'h2)
-                                     (equal? (http-response-body response)
-                                             (string->utf8 "concurrent"))))
-                              (map net-operation-wait operations))]
-                    [(fxzero? remaining) #f]
-                    [else (milisleep 1)
-                          (loop connections (fx1- remaining))])))))
-           (lambda ()
-             (http-close client)
-             (http-server-close server)
-             (close-tls-context client-tls)
-             (close-tls-context server-tls))))))
+       (mat-with-fixtures ([files (tls-san-test-files)])
+         (let* ([port (reserve-loopback-port)]
+                [server-tls (make-test-http-verified-server-context files)]
+                [client-tls (make-test-http-verified-client-context (car files))]
+                [server (http-listen "127.0.0.1" port server-tls)]
+                [client (http-open client-tls)])
+           (dynamic-wind
+             void
+             (lambda ()
+               (http-client-version-set! client 'h2)
+               (http-set-timeout! client (test-timeout 3000))
+               (let ([operations
+                      (map (lambda (path)
+                             (http-send/nonblocking client
+                               (make-http-request 'get (format "https://127.0.0.1:~a/~a" port path)) #f))
+                           '("first" "second"))])
+                 (let loop ([connections '()] [remaining (test-timeout 2500)])
+                   (for-each (lambda (operation)
+                               (if (eq? (net-operation-state operation) 'pending)
+                                   (net-operation-step! operation)
+                                   (net-operation-wait operation)))
+                             operations)
+                   (let* ([next (http-accept/nonblocking server)]
+                          [connections (if next (cons next connections) connections)])
+                     (cond
+                      [(fx= (length connections) 2)
+                       (for-each
+                        (lambda (connection)
+                          (http-read-request connection)
+                          (http-write-response connection
+                            (make-http-response 200 "OK" '() "concurrent" '() 'h2)))
+                        connections)
+                       (for-all (lambda (response)
+                                  (and (eq? (http-response-version response) 'h2)
+                                       (equal? (http-response-body response)
+                                               (string->utf8 "concurrent"))))
+                                (map net-operation-wait operations))]
+                      [(fxzero? remaining) #f]
+                      [else (milisleep 1)
+                            (loop connections (fx1- remaining))])))))
+             (lambda ()
+               (http-close client)
+               (http-server-close server)
+               (close-tls-context client-tls)
+               (close-tls-context server-tls)))))))
 
 (mat net-lws-server-live-request-body-backpressure
      (mat-requires (websockets)
@@ -341,7 +344,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (set! worker
                (fork-thread
                 (lambda ()
@@ -508,7 +511,7 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 1000)
+             (http-set-timeout! client (test-timeout 1000))
              (http-register-handler!
               server 'get "/headers"
               (lambda (request)

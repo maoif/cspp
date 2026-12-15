@@ -206,7 +206,7 @@
      ;; Error case: discarding a busy stream must still enforce the command timeout.
      (guard (condition [(system-timeout-error? condition) #t])
        (process-run "/bin/sh" "-c" "while :; do printf busy; done"
-         :stdout capture :timeout 25)
+         :stdout capture :timeout (begin (test-timeout 25)))
        #f))
 
 (mat process-path-exec-errors
@@ -497,7 +497,7 @@
 
      (let* ([p (process-spawn "true" '()
                               '((stdin . null) (stdout . null) (stderr . null)))]
-            [status (process-wait/timeout p 1000)])
+            [status (process-wait/timeout p (test-timeout 1000))])
        (and (process-exit-success? status)
             (process-exit-success? (process-wait/no-hang p))))
 
@@ -601,11 +601,11 @@
 
      ;; Error case: waiting with no I/O must still honor an explicit deadline.
      (guard (condition [(system-timeout-error? condition) #t] [else #f])
-       (process-run "/bin/sleep" "1" :timeout 25 :stdout null :stderr null)
+       (process-run "/bin/sleep" "1" :timeout (begin (test-timeout 25)) :stdout null :stderr null)
        #f)
 
      (guard (c [(system-timeout-error? c) #t] [else #f])
-       (process-capture/check "sh" "-c" "sleep 2" :timeout 50 :stdout capture :stderr capture)
+       (process-capture/check "sh" "-c" "sleep 2" :timeout (begin (test-timeout 50)) :stdout capture :stderr capture)
        #f))
 
 (mat process-pipeline
@@ -767,4 +767,4 @@
             [launcher (string-append root "/cspp")]
             [script (string-append "--script=" root "/tests/system-process-mutex.ss")])
        (process-exit-success?
-         (process-run (begin launcher) (begin script) :timeout 20000))))
+         (process-run (begin launcher) (begin script) :timeout (begin (test-timeout 20000))))))

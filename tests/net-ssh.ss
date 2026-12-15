@@ -3,6 +3,7 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
 (load "net-ssh-common.ss")
 
 (define ssh-net-error-timeout?
@@ -25,35 +26,16 @@
       (thunk)
       #f)))
 
-(define start-stalled-ssh-banner-server
-  (lambda (delay-ms)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (milisleep delay-ms)
-                     (close-socket client)
-                     (close-socket listener)))))))))
-
 (mat net-ssh
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
                 (and
                  (call-with-ssh-session "127.0.0.1" port user ssh-session?)
-                 (call-with-ssh-session "127.0.0.1" port user 2000 ssh-session?)
+                 (call-with-ssh-session "127.0.0.1" port user (test-timeout 2000) ssh-session?)
                  (let ([session (ssh-open "127.0.0.1" port user)])
                    (dynamic-wind
                      void
@@ -76,23 +58,11 @@
                         (ssh-test-shell session)
                         (ssh-test-port-wrappers session)))
                      (lambda ()
-                       (ssh-close session))))))))
-           (lambda ()
-             (stop-server))))))
+                       (ssh-close session))))))))))
      (mat optional-net-ssh-operation
        (mat-requires (ssh)
-         (let-values ([(listener port th)
-                       (start-stalled-ssh-banner-server 200)])
-           (dynamic-wind
-             void
-             (lambda ()
-               (ssh-net-error-timeout?
-                (lambda ()
-                  (ssh-open "127.0.0.1" port #f 50))))
-             (lambda ()
-               (thread-join th)
-               (guard (c [else #f])
-                 (close-socket listener)))))))
+         (mat-with-fixtures ([port (stalled-test-socket-server)])
+           (ssh-net-error-timeout? (lambda () (ssh-open "127.0.0.1" port #f (test-timeout 50)))))))
 
 (mat net-ssh-stderr-readiness
      (mat-requires (ssh)
@@ -127,11 +97,8 @@
 
 (mat net-ssh-channel-requests
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME" home
               (lambda ()
                 (let ([session (ssh-open "127.0.0.1" port user)])
@@ -155,34 +122,24 @@
                           (lambda ()
                             (ssh-close-channel subsystem-channel)
                             (ssh-close-channel channel)))))
-                    (lambda () (ssh-close session)))))))
-           (lambda () (stop-server))))))
+                    (lambda () (ssh-close session)))))))))
 
 (mat net-ssh-known-hosts
      ;; Negative test: strict host-key verification rejects a server when HOME
      ;; has no known_hosts entry.
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (let ([empty-home (format "/tmp/cspp-net-ssh-empty-home-~a" port)])
-           (dynamic-wind
-             (lambda () (mkdirs (string-append empty-home "/.ssh")))
+       (with-ssh-test-server (remote-root home port user)
+         (let ([empty-home (path-build (path-parent home) "empty-home")])
+           (mkdirs (path-build empty-home ".ssh"))
+           (with-env "HOME" empty-home
              (lambda ()
-               (with-env
-                "HOME"
-                empty-home
-                (lambda ()
-                  (ssh-error-message-contains?
-                   "host key"
-                   (lambda ()
-                     (ssh-open "127.0.0.1" port user 2000))))))
-             (lambda ()
-               (stop-server)
-               (when (file-exists? empty-home)
-                 (file-removetree empty-home #f)))))))
+               (ssh-error-message-contains?
+                "host key"
+                (lambda () (ssh-open "127.0.0.1" port user (test-timeout 2000)))))))))
      ;; `accept-new` is an explicit bypass that trusts an unknown server once
      ;; and records the host key in the configured known_hosts file.
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
+       (with-ssh-test-server (remote-root home port user)
          (let ([known-hosts (string-append home "/.ssh/known_hosts")])
            (dynamic-wind
              (lambda ()
@@ -193,7 +150,7 @@
                 "HOME"
                 home
                 (lambda ()
-                  (let ([session (ssh-open-with-policy "127.0.0.1" port user 2000 'accept-new)])
+                  (let ([session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 2000) 'accept-new)])
                     (dynamic-wind
                       void
                       (lambda ()
@@ -201,38 +158,24 @@
                              (file-exists? known-hosts)))
                       (lambda ()
                         (ssh-close session)))))))
-             (lambda ()
-               (stop-server))))))
+             void))))
      ;; `insecure` is an explicit bypass that skips known-host verification.
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (let ([empty-home (format "/tmp/cspp-net-ssh-insecure-home-~a" port)])
-           (dynamic-wind
-             (lambda () (mkdirs (string-append empty-home "/.ssh")))
+       (with-ssh-test-server (remote-root home port user)
+         (let ([empty-home (path-build (path-parent home) "empty-home")])
+           (mkdirs (path-build empty-home ".ssh"))
+           (with-env "HOME" empty-home
              (lambda ()
-               (with-env
-                "HOME"
-                empty-home
-                (lambda ()
-                  (let ([session (ssh-open-with-policy "127.0.0.1" port user 2000 'insecure)])
-                    (dynamic-wind
-                      void
-                      (lambda ()
-                        (ssh-session? session))
-                      (lambda ()
-                        (ssh-close session)))))))
-             (lambda ()
-               (stop-server)
-               (when (file-exists? empty-home)
-                 (file-removetree empty-home #f))))))))
+               (let ([session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 2000) 'insecure)])
+                 (dynamic-wind
+                   void
+                   (lambda () (ssh-session? session))
+                   (lambda () (ssh-close session))))))))))
 
 (mat net-ssh-timeout-validation
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -285,78 +228,46 @@
                             (lambda ()
                               (ssh-close-channel read-ch))))))
                      (lambda ()
-                       (ssh-close session))))))))
-           (lambda ()
-             (stop-server))))))
+                       (ssh-close session))))))))))
 
 (mat net-ssh-auth-known-hosts-and-forwarding
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
+       (with-ssh-test-server (remote-root home port user)
+         (with-env "HOME" home
            (lambda ()
-             (with-env
-              "HOME" home
-              (lambda ()
-                (let* ([known-hosts (string-append home "/.ssh/managed_hosts")]
-                       [private-key (string-append home "/.ssh/id_ed25519")]
-                       [public-key (string-append private-key ".pub")]
-                       [listener (open-socket 'inet 'stream)])
-                  (dynamic-wind
-                    (lambda ()
-                      (socket-set-option! listener 'reuse-address #t)
-                      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-                      (socket-listen! listener 1))
-                    (lambda ()
-                      (let* ([echo-port
-                              (socket-address-port (socket-local-address listener))]
-                             [echo-thread
-                              (fork-thread
-                               (lambda ()
-                                 (let-values ([(client peer) (socket-accept listener)])
-                                   (dynamic-wind
-                                     void
-                                     (lambda ()
-                                       (let ([payload (socket-recv client 4)])
-                                         (socket-send-all client payload)))
-                                     (lambda () (close-socket client))))))]
-                             [session
-                              (ssh-open-with-policy "127.0.0.1" port user 30000 'insecure)])
+             (let* ([known-hosts (string-append home "/.ssh/managed_hosts")]
+                    [private-key (string-append home "/.ssh/id_ed25519")]
+                    [public-key (string-append private-key ".pub")]
+                    [session (ssh-open-with-policy "127.0.0.1" port user (test-timeout 30000) 'insecure)])
+               (dynamic-wind
+                 void
+                 (lambda ()
+                   (and
+                    (eq? session (ssh-auth-private-key! session user public-key private-key #f))
+                    (memq (ssh-check-known-host session known-hosts) '(not-found unknown))
+                    (ssh-known-host? (ssh-add-known-host! session known-hosts))
+                    (eq? (ssh-check-known-host session known-hosts) 'ok)
+                    (= (length (ssh-list-known-hosts session known-hosts)) 1)
+                    (mat-with-fixtures
+                        ([echo-port (test-socket-server 1
+                                      (lambda (client peer)
+                                        (socket-send-all client (socket-recv client 4))))])
+                      (let ([forward (ssh-open-local-forward
+                                       session "127.0.0.1" echo-port "127.0.0.1" 0)])
                         (dynamic-wind
                           void
                           (lambda ()
-                            (and
-                             (eq? session
-                                  (ssh-auth-private-key! session user public-key private-key #f))
-                             (memq (ssh-check-known-host session known-hosts)
-                                   '(not-found unknown))
-                             (ssh-known-host? (ssh-add-known-host! session known-hosts))
-                             (eq? (ssh-check-known-host session known-hosts) 'ok)
-                             (= (length (ssh-list-known-hosts session known-hosts)) 1)
-                             (let ([forward
-                                    (ssh-open-local-forward
-                                     session "127.0.0.1" echo-port "127.0.0.1" 0)])
-                               (dynamic-wind
-                                 void
-                                 (lambda ()
-                                   (let ([channel (ssh-forwarding-channel forward)])
-                                     (and (fixnum? (ssh-forwarding-descriptor forward))
-                                          (= (ssh-write-all channel (string->utf8 "ping")) 4)
-                                          (equal? (ssh-read channel 4) (string->utf8 "ping")))))
-                                 (lambda ()
-                                   (ssh-close-forwarding forward)
-                                   (ssh-close-forwarding forward))))
-                             (= (ssh-remove-known-host! session
-                                                       (car (ssh-list-known-hosts
-                                                             session known-hosts))
-                                                       known-hosts)
-                                1)
-                             (null? (ssh-list-known-hosts session known-hosts))))
+                            (let ([channel (ssh-forwarding-channel forward)])
+                              (and (fixnum? (ssh-forwarding-descriptor forward))
+                                   (= (ssh-write-all channel (string->utf8 "ping")) 4)
+                                   (equal? (ssh-read channel 4) (string->utf8 "ping")))))
                           (lambda ()
-                            (ssh-close session)
-                            (thread-join echo-thread)))))
-                    (lambda () (close-socket listener)))))))
-           (lambda () (stop-server))))))
+                            (ssh-close-forwarding forward)
+                            (ssh-close-forwarding forward)))))
+                    (= (ssh-remove-known-host! session
+                         (car (ssh-list-known-hosts session known-hosts)) known-hosts) 1)
+                    (null? (ssh-list-known-hosts session known-hosts))))
+                 (lambda () (ssh-close session)))))))))
 
 (mat net-ssh-port-validation
      (mat-requires (ssh)
@@ -372,11 +283,8 @@
 
 (mat net-ssh-read-size-validation
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -402,17 +310,12 @@
                            (lambda ()
                              (ssh-close-channel channel))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-handle-closed-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -430,17 +333,12 @@
                         (lambda ()
                           (%ssh-session-handle session)))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-close-channel-closed-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -463,17 +361,12 @@
                            (lambda ()
                              (ssh-close-channel channel))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-port-read-closed-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -501,17 +394,12 @@
                            (lambda ()
                              (ssh-close-channel channel))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-error-port-read-closed-session
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -543,17 +431,12 @@
                            (lambda ()
                              (ssh-close-channel channel))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-port-ops-closed-channel
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME"
               home
               (lambda ()
@@ -626,9 +509,7 @@
                            (lambda ()
                              (ssh-close-channel write-ch))))))
                     (lambda ()
-                      (ssh-close session)))))))
-           (lambda ()
-             (stop-server))))))
+                      (ssh-close session)))))))))
 
 (mat net-ssh-stdin-eof
      (mat-requires (ssh)
@@ -639,7 +520,7 @@
           ;; Half-close stdin while preserving the channel's readable output streams.
           (ssh-send-eof! channel)
           (let loop ([chunks '()])
-            (let ([chunk (ssh-read channel 65536 2000)])
+            (let ([chunk (ssh-read channel 65536 (test-timeout 2000))])
               (if (eof-object? chunk)
                   (and (string=? (apply string-append (reverse chunks)) "input:eof-observed")
                        (= (ssh-channel-exit-status channel) 7))
@@ -647,11 +528,8 @@
 
 (mat net-ssh-fixed-reverse-port
      (mat-requires (ssh)
-       (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (with-env
+       (with-ssh-test-server (remote-root home port user)
+         (with-env
               "HOME" home
               (lambda ()
                 (call-with-ssh-session
@@ -663,5 +541,4 @@
                      (dynamic-wind
                        void
                        (lambda () (= requested (ssh-forwarding-port listener)))
-                       (lambda () (ssh-cancel-remote-forward! listener)))))))))
-           stop-server))))
+                       (lambda () (ssh-cancel-remote-forward! listener)))))))))))

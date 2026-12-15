@@ -298,7 +298,7 @@
                   (begin path)
                   :stdout capture
                   :stderr capture
-                  :timeout 10000)])
+                  :timeout (begin (test-timeout 10000)))])
            (equal? summary (successful-process-output result))))
 
      ;; error: malformed UTF-8 must not be replaced while reading TOML files.

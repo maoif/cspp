@@ -10,17 +10,22 @@
 (define $random-file (lambda () (format "testfile_~a_~a" (random 9999) (time-nanosecond (current-time)))))
 (define $rand-sign (lambda () (if (= 1 (mod (random 100) 2)) -1 1)))
 
-(define $with-fs-fixture
-  (lambda (proc)
+(define-mat-fixture filesystem-tree clause
+  (lambda (fixture)
     (let ([root ($random-file)])
-      (dynamic-wind
-        (lambda ()
-          (mkdir root)
-          (mkdir (path-build root "sub"))
-          (file-touch (path-build root "top.txt"))
-          (file-touch (path-build (path-build root "sub") "nested.txt")))
-        (lambda () (proc root))
-        (lambda () (when (file-directory? root #f) (file-removetree root)))))))
+      (mkdir root)
+      (mat-fixture-cleanup! fixture
+        (lambda () (when (file-directory? root #f) (file-removetree root))))
+      (mkdir (path-build root "sub"))
+      (file-touch (path-build root "top.txt"))
+      (file-touch (path-build (path-build root "sub") "nested.txt"))
+      root)))
+
+(define-syntax $with-fs-fixture
+  (syntax-rules ()
+    [(_ procedure)
+     (mat-with-fixtures ([root (filesystem-tree)])
+       (procedure root))]))
 
 (define $with-file-home
   (lambda (home proc)
@@ -248,7 +253,7 @@
      ;; Mount namespaces may be disabled by the host; the support process owns its mounts.
      (or (not (guard (failure [else #f])
                 (let ([probe (process-capture "unshare" "--map-root-user" "--mount" "true"
-                                             :timeout 5000 :stdout capture :stderr capture)])
+                                             :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
                   (process-exit-success? (process-result-status probe)))))
          ($with-fs-fixture
           (lambda (root)
@@ -256,7 +261,7 @@
                    (process-capture "unshare" "--map-root-user" "--mount"
                                     "../cspp" "--script=file-bind-process.ss"
                                     (path-build (current-directory) root)
-                                    :timeout 5000 :stdout capture :stderr capture)])
+                                    :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
               (and (process-exit-success? (process-result-status result))
                    (string=? "" (process-result-stdout result))
                    (string=? "" (process-result-stderr result))))))))
@@ -1033,7 +1038,7 @@
                 (when (< descriptor 0) (error 'watcher-fixture "cannot create raw filename"))
                 (close descriptor))
               (file-touch (path-build root "after"))
-              (let ([first (fswatcher-next! watcher 1000)])
+              (let ([first (fswatcher-next! watcher (test-timeout 1000))])
                 (and (vector? first) (equal? "before" (vector-ref first 2))
                      ;; Error case: the undecodable event raises once, between valid events.
                      (guard (failure [(fswatcher-error? failure)
@@ -1093,7 +1098,7 @@
                       (rejects? (lambda () (file-copytree root (string-append root "-copy"))))
                       (rejects? (lambda () (file-removetree root #t)))
                       (string=? "keep replacement name" (read-string (path-build root "�")))
-                      (rejects? (lambda () (fswatcher-next! watcher 1000)))
+                      (rejects? (lambda () (fswatcher-next! watcher (test-timeout 1000))))
                       ;; Suppressed decoding errors still allow valid sibling removals.
                       (eq? #f (file-removetree root #f))
                       (not (file-exists? (path-build root "�") #f))
@@ -1389,7 +1394,7 @@
              (not (guard (failure [else #f])
                     (let ([probe (process-capture "unshare" "--map-root-user" "--map-auto"
                                                  "--setgroups" "allow" "--keep-caps" "true"
-                                                 :timeout 5000 :stdout capture :stderr capture)])
+                                                 :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
                       (process-exit-success? (process-result-status probe)))))
              ($with-fs-fixture
               (lambda (root)
@@ -1400,7 +1405,7 @@
                                         "--setgroups" "allow" "--keep-caps"
                                         "../cspp" "--script=file-mode-process.ss"
                                         (path-build (current-directory) root)
-                                        :timeout 5000 :stdout capture :stderr capture)])
+                                        :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
                   (and (process-exit-success? (process-result-status result))
                        (string=? "" (process-result-stdout result))
                        (string=? "" (process-result-stderr result))))))))))
@@ -3410,7 +3415,7 @@
                   (process-capture "../cspp" "--script=file-copytree-process.ss"
                                    (string-append (path-build root "source") "/")
                                    (path-build root "destination")
-                                   :timeout 5000 :stdout capture :stderr capture)])
+                                   :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
              (and (process-exit-success? (process-result-status result))
                   (string=? "" (process-result-stdout result))
                   (string=? "" (process-result-stderr result))
@@ -3872,15 +3877,18 @@
             #t))
 
 
-(define $with-fswatcher-fixture
-  (lambda (proc)
-    ($with-fs-fixture
-      (lambda (root)
-        (let ([watcher (make-fswatcher #f)])
-          (dynamic-wind
-            void
-            (lambda () (proc root watcher))
-            (lambda () (close-fswatcher watcher))))))))
+(define-mat-fixture filesystem-watcher clause
+  (lambda (fixture)
+    (let ([watcher (make-fswatcher #f)])
+      (mat-fixture-cleanup! fixture (lambda () (close-fswatcher watcher)))
+      watcher)))
+
+(define-syntax $with-fswatcher-fixture
+  (syntax-rules ()
+    [(_ procedure)
+     (mat-with-fixtures ([root (filesystem-tree)]
+                         [watcher (filesystem-watcher)])
+       (procedure root watcher))]))
 
 (define $fswatcher-drain
   (lambda (watcher)
@@ -3990,14 +3998,14 @@
           (fswatcher-add! watcher input (fswatcher-mask FSW_create))
           (string-set! input 0 #\X)
           (file-touch (path-build root "created"))
-          (let ([event (fswatcher-next! watcher 1000)])
+          (let ([event (fswatcher-next! watcher (test-timeout 1000))])
             (and event (string=? root (vector-ref event 0)))))))
 
      ($with-fswatcher-fixture
       (lambda (root watcher)
         (fswatcher-add! watcher (string-copy root) (fswatcher-mask FSW_create))
         (file-touch (path-build root "created"))
-        (let ([event (fswatcher-next! watcher 1000)])
+        (let ([event (fswatcher-next! watcher (test-timeout 1000))])
           (and event
                (begin
                  (string-set! (vector-ref event 0) 0 #\X)
@@ -4140,18 +4148,18 @@
      ($with-fswatcher-fixture
       (lambda (root watcher)
         (let* ([start (current-time 'time-monotonic)]
-               [event (fswatcher-next! watcher 40)]
+               [event (fswatcher-next! watcher (test-timeout 40))]
                [elapsed (time-difference (current-time 'time-monotonic) start)])
           (and (not event)
                (>= (+ (* (time-second elapsed) 1000000000) (time-nanosecond elapsed))
-                   30000000)))))
+                   (test-timeout 30000000))))))
 
      ;; Explicit zero timeout must also return immediately on a blocking watcher.
      (guard (failure [else #f])
        ($with-fs-fixture
         (lambda (root)
           (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
-                         (string-append root) "zero-timeout" :timeout 30000 :stdout capture :stderr capture)])
+                         (string-append root) "zero-timeout" :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
                  (string=? "" (process-result-stdout result))
                  (string=? "" (process-result-stderr result)))))))
@@ -4160,7 +4168,7 @@
       (lambda (root watcher)
         (fswatcher-add! watcher root (fswatcher-mask FSW_create))
         (file-touch (path-build root "ready"))
-        ($fswatcher-event? (fswatcher-next! watcher 1000) root
+        ($fswatcher-event? (fswatcher-next! watcher (test-timeout 1000)) root
                            (fswatcher-mask FSW_create) "ready"))))
 
 (mat fswatcher-timeout-exact-integers
@@ -4215,7 +4223,7 @@
         (lambda (root)
           (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
                          (string-append root) "finite-timeout"
-                         :timeout 30000 :stdout capture :stderr capture)])
+                         :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
                  (string=? "" (process-result-stdout result))
                  (string=? "" (process-result-stderr result))))))))
@@ -4226,7 +4234,7 @@
        ($with-fs-fixture
         (lambda (root)
           (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
-                         (string-append root) :timeout 30000 :stdout capture :stderr capture)])
+                         (string-append root) :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
                  (string=? "" (process-result-stdout result))
                  (string=? "" (process-result-stderr result))))))))

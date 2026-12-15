@@ -4,6 +4,12 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
+(load "net-tls-fixture.ss")
+
+(define-mat-fixture echo-server clause
+  (lambda (fixture handler)
+    (start-test-socket-server fixture 1 handler)))
 
 (define tls-net-error-timeout?
   (lambda (thunk)
@@ -41,55 +47,31 @@
       (+ (* (time-second time) 1000)
          (quotient (time-nanosecond time) 1000000)))))
 
-(define start-stalled-tls-handshake-server
-  (lambda (delay-ms)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (milisleep delay-ms)
-                     (close-socket client)
-                     (close-socket listener)))))))))
-
-(define start-stalled-tls-reader
-  (lambda (delay-ms)
-    (let ([release? #f]
-          [listener (open-socket 'inet 'stream)]
-          [ctx (make-tls-context 'server)]
-          [cert-path "/tmp/cspp-net-test-cert.pem"]
-          [key-path "/tmp/cspp-net-test-key.pem"])
-      (write-bytevector-file cert-path tls-test-certificate)
-      (write-bytevector-file key-path tls-test-private-key)
-      (tls-context-load-cert! ctx cert-path)
-      (tls-context-load-private-key! ctx key-path)
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                ctx
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (socket-set-option! client 'recv-buffer 1024)
-                     (guard (c [else #f])
-                       (let ([session (tls-accept ctx client)])
-                         (let loop ()
-                           (unless release?
-                             (milisleep delay-ms)
-                             (loop)))
-                         (close-tls-session session)))
-                     (close-socket client)
-                     (close-socket listener)
-                     (close-tls-context ctx))))
-                (lambda () (set! release? #t)))))))
+(define-mat-fixture stalled-tls-reader clause
+  (lambda (fixture files)
+    (let ([context (make-tls-context 'server)]
+          [lock (make-mutex)]
+          [ready (make-condition)]
+          [released? #f])
+      (mat-fixture-cleanup! fixture (lambda () (close-tls-context context)))
+      (load-tls-test-key-pair! context files)
+      (let ([port
+             (start-test-socket-server fixture 1
+               (lambda (client peer)
+                 (socket-set-option! client 'recv-buffer 1024)
+                 (call-with-tls-server context client
+                   (lambda (session)
+                     (with-mutex lock
+                       (let wait ()
+                         (unless released?
+                           (condition-wait ready lock)
+                           (wait))))))))])
+        (mat-fixture-cleanup! fixture
+          (lambda ()
+            (with-mutex lock
+              (set! released? #t)
+              (condition-signal ready))))
+        port))))
 
 (mat net-errors
      (let ([err (make-net-error 'net-test 'parse "bad address" '(1 2 3))])
@@ -224,8 +206,7 @@
          (resolve-addresses "localhost" 70000)))))
 
 (mat net-socket
-     (let-values ([(server port th)
-                   (start-echo-server
+     (mat-with-fixtures ([port (echo-server
                     (lambda (client peer)
                       (let ([payload (socket-recv client 32)])
                         (socket-send-all client payload))))])
@@ -240,10 +221,8 @@
                 (equal? (socket-recv client 32) payload)
                 (begin
                   (close-socket client)
-                  (thread-join th)
                   #t)))))
-     (let-values ([(server port th)
-                   (start-echo-server
+     (mat-with-fixtures ([port (echo-server
                     (lambda (client peer)
                       (let ([payload (socket-recv client 32)])
                         (socket-send-all client payload))))])
@@ -256,7 +235,6 @@
             (flush-output-port op)
             (equal? (get-bytevector-n ip 4) (string->utf8 "port"))))
          (close-socket client)
-         (thread-join th)
          #t))
      (let ([server (open-socket 'inet 'stream)])
        (socket-set-option! server 'reuse-address #t)
@@ -282,8 +260,7 @@
                   (equal? '(read) (net-would-block-events answer)))))
          (lambda () (close-socket listener))))
 
-     (let-values ([(server port th)
-                   (start-echo-server
+     (mat-with-fixtures ([port (echo-server
                     (lambda (client peer)
                       (milisleep 100)))])
        (let ([client (open-socket 'inet 'stream)])
@@ -301,11 +278,9 @@
                            (eq? client (net-would-block-resource into-answer))
                            (equal? '(read) (net-would-block-events into-answer)))))))
            (lambda ()
-             (close-socket client)
-             (thread-join th)))))
+             (close-socket client)))))
 
-     (let-values ([(server port th)
-                   (start-echo-server
+     (mat-with-fixtures ([port (echo-server
                     (lambda (client peer)
                       (milisleep 500)))])
        (let ([client (open-socket 'inet 'stream)]
@@ -324,8 +299,7 @@
                               (equal? '(write) (net-would-block-events answer)))
                          (loop (fx1- attempts)))))))
            (lambda ()
-             (close-socket client)
-             (thread-join th)))))
+             (close-socket client)))))
 
      (let ([listener (open-socket 'inet 'stream)]
            [client (open-socket 'inet 'stream)])
@@ -337,7 +311,7 @@
            (let* ([port (socket-address-port (socket-local-address listener))]
                   [operation
                    (socket-connect/nonblocking
-                    client (make-socket-address 'inet "127.0.0.1" port) 1000)])
+                    client (make-socket-address 'inet "127.0.0.1" port) (test-timeout 1000))])
              (net-operation-step! operation)
              (and (net-operation? operation)
                   (case (net-operation-state operation)
@@ -347,7 +321,8 @@
                        (and (equal? '(write) (poll-target-events target))
                             (memq 'write
                                   (poll-target-ready-events
-                                   (car (poll (list target) 1000))))
+                                   (car (poll (list target)
+                                              (net-operation-remaining-timeout-ms operation)))))
                             (begin (net-operation-step! operation) #t)))]
                     [else #f])
                   (eq? 'completed (net-operation-state operation))
@@ -360,7 +335,7 @@
      (let ([client (open-socket 'inet 'stream)])
        (let ([operation
               (socket-connect/nonblocking
-               client (make-socket-address 'inet "127.0.0.1" 9) 100)])
+               client (make-socket-address 'inet "127.0.0.1" 9) (test-timeout 100))])
          (and (net-operation? operation)
               (eq? 'pending (net-operation-state operation))
               (begin (net-operation-cancel! operation) #t)
@@ -378,14 +353,15 @@
              (lambda ()
                (let ([operation
                       (socket-connect/nonblocking
-                       client (make-socket-address 'inet "127.0.0.1" port) 1000)])
+                       client (make-socket-address 'inet "127.0.0.1" port) (test-timeout 1000))])
                  (net-operation-step! operation)
                  (case (net-operation-state operation)
                    [(pending)
                     (let* ([target (car (net-operation-poll-targets operation))]
                            [ready-events
                             (poll-target-ready-events
-                             (car (poll (list target) 1000)))])
+                             (car (poll (list target)
+                                        (net-operation-remaining-timeout-ms operation))))])
                       (net-operation-step! operation)
                       (and (memq 'write ready-events)
                            (or (memq 'error ready-events) (memq 'hup ready-events))
@@ -419,7 +395,7 @@
               [port (socket-address-port (socket-local-address server))]
               [client (open-socket 'inet 'stream)])
          (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-         (let ([after (poll (list target) 100)])
+         (let ([after (poll (list target) (test-timeout 100))])
            (close-socket client)
            (close-socket server)
            (and (null? (poll-target-ready-events (car before)))
@@ -443,7 +419,7 @@
                     (milisleep 50)
                     (collect)
                     (socket-send-to sender #vu8(1) address)))))
-             (let ([ready (poll (list (make-poll-target receiver '(read))) 1000)])
+             (let ([ready (poll (list (make-poll-target receiver '(read))) (test-timeout 1000))])
                (thread-join worker)
                (and (not failure)
                     (not (not (memq 'read (poll-target-ready-events (car ready)))))))))
@@ -470,10 +446,11 @@
          (lambda () (close-socket listener))))
 
      (let* ([started-ms (current-monotonic-ms)]
-            [deadline-ms (+ started-ms 30)])
+            [deadline-ms (+ started-ms (test-timeout 30))])
        (and (null? (poll-until '() deadline-ms))
             (let ([elapsed-ms (- (current-monotonic-ms) started-ms)])
-              (and (>= elapsed-ms 20) (< elapsed-ms 2000)))))
+              (and (>= elapsed-ms (test-timeout 20))
+                   (< elapsed-ms (test-timeout 2000))))))
 
      (let ([socket (open-socket 'inet 'stream)])
        (let ([descriptor (socket-fd socket)])
@@ -529,10 +506,12 @@
 
 (mat net-tls
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
-           (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+           (tls-context-load-ca-file! ctx (car files))
            (tls-context-set-verify! ctx #t)
            (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
            (let ([session (tls-connect ctx client "localhost")]
@@ -550,13 +529,14 @@
                     (close-tls-session session)
                     (close-tls-context ctx)
                     (close-socket client)
-                    (thread-join th)
                     #t))))))
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
-           (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+           (tls-context-load-ca-file! ctx (car files))
            (tls-context-set-verify! ctx #t)
            (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
            (let ([session (tls-connect ctx client "localhost")])
@@ -571,20 +551,21 @@
                 (close-tls-session session)
                 (close-tls-context ctx)
                 (close-socket client)
-                (thread-join th)
                 #t))))))
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
-           (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+           (tls-context-load-ca-file! ctx (car files))
            (tls-context-set-verify! ctx #t)
            (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
            (let ([session (tls-connect ctx client "localhost")]
                  [buf (make-bytevector 8 0)])
              (socket-set-blocking! client #f)
              (let ([idle (tls-read/nonblocking session 8)]
-                   [write-ready (poll (list (make-poll-target client '(write))) 100)])
+                   [write-ready (poll (list (make-poll-target client '(write))) (test-timeout 100))])
                (let ([sent (tls-write/nonblocking session (string->utf8 "nb"))]
                      [read-target (make-poll-target client '(read))])
                  (let loop ([attempt 8])
@@ -595,16 +576,14 @@
                                (close-tls-session session)
                                (close-tls-context ctx)
                                (close-socket client)
-                               (thread-join th)
                                #f)
                              (begin
-                               (poll (list read-target) 100)
+                               (poll (list read-target) (test-timeout 100))
                                (loop (fx1- attempt))))
                          (begin
                            (close-tls-session session)
                            (close-tls-context ctx)
                            (close-socket client)
-                           (thread-join th)
                            (and (net-would-block? idle)
                                 (equal? '(read) (net-would-block-events idle))
                                 (eq? client (net-would-block-resource idle))
@@ -615,8 +594,7 @@
 
 (mat net-tls-handshake-readiness
      (mat-requires (openssl)
-       (let-values ([(listener port th)
-                     (start-stalled-tls-handshake-server 200)])
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
          (let ([client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)]
                [operation #f])
@@ -624,7 +602,7 @@
              void
              (lambda ()
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (set! operation (tls-connect/nonblocking ctx client #f 100))
+               (set! operation (tls-connect/nonblocking ctx client #f (test-timeout 100)))
                (net-operation-step! operation)
                (and (eq? 'pending (net-operation-state operation))
                     (let ([target* (net-operation-poll-targets operation)])
@@ -641,15 +619,12 @@
                  (net-operation-cancel! operation))
                (close-tls-context ctx)
                (guard (c [else #f])
-                 (close-socket client))
-               (thread-join th)
-               (guard (c [else #f])
-                 (close-socket listener))))))))
+                 (close-socket client))))))))
 
 (mat net-tls-write-all-readiness
      (mat-requires (openssl)
-       (let-values ([(listener server-ctx port th release-server)
-                     (start-stalled-tls-reader 10)])
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [port (stalled-tls-reader files)])
          (let ([client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)]
                [session #f]
@@ -658,11 +633,11 @@
              void
              (lambda ()
                (socket-set-option! client 'send-buffer 1024)
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (set! session (tls-connect ctx client "localhost"))
-               (let loop ([attempt 500])
+               (let loop ([attempt (test-timeout 500)])
                  (when (fx= attempt 0)
                    (error 'net-tls-write-all-readiness
                           "TLS writes did not reach backpressure"))
@@ -679,16 +654,13 @@
                                      (net-would-block-events all-answer))))))
                        (loop (fx1- attempt))))))
              (lambda ()
-               (release-server)
                (when session (close-tls-session session))
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-timeout
      (mat-requires (openssl)
-       (let-values ([(listener port th)
-                     (start-stalled-tls-handshake-server 200)])
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
          (let ([client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
@@ -697,45 +669,29 @@
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (tls-net-error-timeout?
                 (lambda ()
-                  (call-with-tls-client ctx client 50 tls-session?))))
+                  (call-with-tls-client ctx client (test-timeout 50) tls-session?))))
              (lambda ()
                (close-tls-context ctx)
                (guard (c [else #f])
-                 (close-socket client))
-               (thread-join th)
-               (guard (c [else #f])
-                 (close-socket listener)))))))
+                 (close-socket client)))))))
      (mat-requires (openssl)
-       (let ([listener (open-socket 'inet 'stream)]
-             [server-ctx (make-tls-context 'server)])
-         (write-test-cert-files)
-         (tls-context-load-cert! server-ctx "/tmp/cspp-net-test-cert.pem")
-         (tls-context-load-private-key! server-ctx "/tmp/cspp-net-test-key.pem")
-         (socket-set-option! listener 'reuse-address #t)
-         (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-         (socket-listen! listener 4)
-         (let ([port (socket-address-port (socket-local-address listener))]
-               [client (open-socket 'inet 'stream)])
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [port (stalled-test-socket-server)])
+         (let ([socket (open-socket 'inet 'stream)]
+               [server-ctx (make-tls-context 'server)])
            (dynamic-wind
              void
              (lambda ()
-               (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (let-values ([(accepted peer) (socket-accept listener)])
-                 (dynamic-wind
-                   void
-                   (lambda ()
-                     (tls-net-error-timeout?
-                      (lambda ()
-                        (call-with-tls-server server-ctx accepted 50 tls-session?))))
-                   (lambda ()
-                     (guard (c [else #f])
-                       (close-socket accepted))))))
+               (load-tls-test-key-pair! server-ctx files)
+               ;; TLS roles are independent of which peer initiated the TCP connection.
+               (socket-connect! socket (make-socket-address 'inet "127.0.0.1" port))
+               (tls-net-error-timeout?
+                (lambda ()
+                  (call-with-tls-server server-ctx socket (test-timeout 50) tls-session?))))
              (lambda ()
                (close-tls-context server-ctx)
                (guard (c [else #f])
-                 (close-socket client))
-               (guard (c [else #f])
-                 (close-socket listener))))))))
+                 (close-socket socket))))))))
 
 (mat net-tls-timeout-validation
      (mat-requires (openssl)
@@ -767,15 +723,17 @@
              (close-tls-context server-ctx)
              (close-socket sock)))))
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)]
                [payload (string->utf8 "x")]
                [buf (make-bytevector 1 0)])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (let ([session (tls-connect ctx client "localhost")])
@@ -803,8 +761,7 @@
                      (close-tls-session session)))))
              (lambda ()
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-policy
      (mat-requires (openssl)
@@ -824,13 +781,15 @@
 
 (mat net-tls-chain-records
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (let ([session (tls-connect ctx client "localhost")])
@@ -850,18 +809,19 @@
                    (lambda () (close-tls-session session)))))
              (lambda ()
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-required-ocsp
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (tls-context-policy-set!
                 ctx (make-tls-policy 'tls1.2 #f #f #f '() 'required))
@@ -869,22 +829,23 @@
                ;; A required OCSP policy rejects a server that sends no staple.
                (tls-error-message-contains?
                 "required stapled OCSP response is missing"
-                (lambda () (tls-connect ctx client "localhost" 3000))))
+                (lambda () (tls-connect ctx client "localhost" (test-timeout 3000)))))
              (lambda ()
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-session-resumption
      (mat-requires (openssl)
-       (let-values ([(server port th) (start-tls-resumption-server)])
-         (let ([ctx (make-tls-context 'client)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 2 files #f)])
+         (let ([port (car server)]
+               [ctx (make-tls-context 'client)]
                [ticket #f]
                [reused? #f])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (do ([i 0 (fx1+ i)])
                    ((fx= i 2))
@@ -894,12 +855,12 @@
                      (lambda ()
                        (socket-connect!
                         client (make-socket-address 'inet "127.0.0.1" port))
-                       (let ([session (tls-connect ctx client "localhost" 3000)])
+                       (let ([session (tls-connect ctx client "localhost" (test-timeout 3000))])
                          (dynamic-wind
                            void
                            (lambda ()
                              (tls-write-all session (string->utf8 "resume"))
-                             (unless (equal? (tls-read session 32 3000)
+                             (unless (equal? (tls-read session 32 (test-timeout 3000))
                                              (string->utf8 "resume"))
                                (error 'net-tls-session-resumption "echo mismatch"))
                              (if (fx= i 0)
@@ -913,30 +874,32 @@
                     (positive? (bytevector-length (tls-session-ticket-data ticket)))
                     reused?))
              (lambda ()
-               (close-tls-context ctx)
-               (thread-join th)))))))
+               (close-tls-context ctx)))))))
 
 (mat net-tls-sni-selection
      (mat-requires (openssl)
-       (let-values ([(server port th selected-name) (start-tls-sni-echo-server)])
-         (let ([ctx (make-tls-context 'client)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [sni-files (tls-san-test-files)]
+                           [server (tls-echo-server 1 files sni-files)])
+         (let ([port (car server)] [selected-name (cdr server)]
+               [ctx (make-tls-context 'client)]
                [client (open-socket 'inet 'stream)]
                [expected (load-certificate tls-test-san-certificate 'pem)]
                [peer-cert #f])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-san-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
+               (tls-context-load-ca-file! ctx (car sni-files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
-               (let ([session (tls-connect ctx client "localhost" 3000)])
+               (let ([session (tls-connect ctx client "localhost" (test-timeout 3000))])
                  (dynamic-wind
                    void
                    (lambda ()
                      (set! peer-cert (tls-peer-certificate session))
                      (tls-write-all session (string->utf8 "sni"))
-                     (and (equal? (tls-read session 32 3000) (string->utf8 "sni"))
+                     (and (equal? (tls-read session 32 (test-timeout 3000)) (string->utf8 "sni"))
                           (string=? (selected-name) "localhost")
                           (equal? (certificate-fingerprint peer-cert)
                                   (certificate-fingerprint expected))))
@@ -945,18 +908,19 @@
                (when peer-cert (destroy-certificate! peer-cert))
                (destroy-certificate! expected)
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-size-validation
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (let ([session (tls-connect ctx client "localhost")])
@@ -976,18 +940,19 @@
                      (close-tls-session session)))))
              (lambda ()
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))
 
 (mat net-tls-port-closed-session
      (mat-requires (openssl)
-       (let-values ([(server server-ctx port th) (start-tls-echo-server)])
-         (let ([client (open-socket 'inet 'stream)]
+       (mat-with-fixtures ([files (tls-test-files)]
+                           [server (tls-echo-server 1 files #f)])
+         (let ([port (car server)]
+               [client (open-socket 'inet 'stream)]
                [ctx (make-tls-context 'client)])
            (dynamic-wind
              void
              (lambda ()
-               (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
+               (tls-context-load-ca-file! ctx (car files))
                (tls-context-set-verify! ctx #t)
                (socket-connect! client (make-socket-address 'inet "127.0.0.1" port))
                (let ([session (tls-connect ctx client "localhost")])
@@ -1033,5 +998,4 @@
                        (close-tls-session session))))))
              (lambda ()
                (close-tls-context ctx)
-               (close-socket client)
-               (thread-join th)))))))
+               (close-socket client)))))))

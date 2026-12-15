@@ -317,11 +317,17 @@
               (lambda () (pbkdf2 'sha256 "password" "salt" 1 32))
               (lambda () (scrypt "password" "salt" 16 1 1 32))))))
 
+(define-mat-fixture crypto-memory-library file
+  (lambda (fixture)
+    (mat-fixture-compile-c fixture "../src/cspp/c/crypto_memory_fixture.c"
+                           "crypto-memory-fixture.so" #t 'openssl '())))
+
 (mat crypto-envelope-native-ownership
   ;; Error case: success and failure paths must release every temporary native key.
-  (= 0 (system (if (file-exists? "crypto-envelope-memory.py")
-                   "python3 -I crypto-envelope-memory.py"
-                   "python3 -I tests/crypto-envelope-memory.py"))))
+  (mat-requires (openssl)
+    (mat-with-fixtures ([library (crypto-memory-library)])
+      (process-exit-success?
+        (process-run python3 "-I" "crypto-envelope-memory.py" (begin library))))))
 
 (mat crypto-hkdf-empty-output
   (mat-requires (openssl)

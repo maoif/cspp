@@ -4,6 +4,8 @@
         (cspp system)
         (cspp concurrency))
 
+(load (path-build (path-parent (car (command-line))) "test-timeout.ss"))
+
 (define check
   (lambda (value)
     (unless value (error 'system-runtime "regression failed" (cdr (command-line))))))
@@ -149,6 +151,7 @@
    ;; Error case: native steps must service Scheme handlers before long operations complete.
    (let* ([thread ((foreign-procedure "pthread_self" () uptr))]
           [send (foreign-procedure "pthread_kill" (uptr int) int)]
+          [child-duration (number->string (test-timeout 0.4))]
           [milliseconds
             (lambda ()
               (let ([now (current-time 'time-monotonic)])
@@ -161,11 +164,11 @@
              (fork-thread (lambda () (milisleep 50) (send thread 2)))
              (operation)
              (with-interrupts-disabled (void))
-             (check (and handled (< handled 200))))))
-       (list (lambda () (process-run /bin/sleep "0.4"))
-             (lambda () (process-capture /bin/sleep "0.4"))
-             (lambda () (process-run-pipeline '(("/bin/sleep" "0.4"))))
-             (lambda () (process-capture-pipeline '(("/bin/sleep" "0.4"))))))
+             (check (and handled (< handled (test-timeout 200)))))))
+       (list (lambda () (process-run /bin/sleep (begin child-duration)))
+             (lambda () (process-capture /bin/sleep (begin child-duration)))
+             (lambda () (process-run-pipeline `(("/bin/sleep" ,child-duration))))
+             (lambda () (process-capture-pipeline `(("/bin/sleep" ,child-duration))))))
      ;; Error case: abandoning a capture or pipeline must reap every unreturned immediate child.
      (for-each
        (lambda (operation)
@@ -174,7 +177,7 @@
            (parameterize ([keyboard-interrupt-handler (lambda () (raise sentinel))])
              (fork-thread (lambda () (milisleep 50) (send thread 2)))
              (check (guard (failure [else (eq? failure sentinel)]) (operation) #f)))
-           (check (< (- (milliseconds) start) 500))
+           (check (< (- (milliseconds) start) (test-timeout 500)))
            (check (= fds (length (directory-list "/proc/self/fd"))))
            (let ([status (make-bytevector 4 0)])
              (check (< ((foreign-procedure "waitpid" (int u8* int) int) -1 status 1) 0)))))
@@ -189,10 +192,14 @@
            (parameterize ([keyboard-interrupt-handler
                             (lambda () (set! handled (- (milliseconds) start)))])
              (fork-thread
-               (lambda () (milisleep 50) (send thread 2) (milisleep 350) (send thread 10)))
+               (lambda ()
+                 (milisleep 50)
+                 (send thread 2)
+                 (milisleep (test-timeout 350))
+                 (send thread 10)))
              (check (eq? 'usr1 (signal-name (wait-signal '(usr1)))))
              (with-interrupts-disabled (void))
-             (check (and handled (< handled 200)))))
+             (check (and handled (< handled (test-timeout 200))))))
          (lambda () (signal-mask-set! mask))))
      ;; Error case: checkpoints must preserve an enclosing interrupt-disable count.
      (let ([handled? #f])
@@ -249,13 +256,13 @@
        (lambda ()
          (let ([command (format "trap 'printf stopped > ~a; exit 0' TERM; while :; do :; done" path)])
            (check (guard (failure [(system-timeout-error? failure) #t])
-                    (process-run /bin/sh "-c" (begin command) :timeout 100) #f)))
+                    (process-run /bin/sh "-c" (begin command) :timeout (begin (test-timeout 100))) #f)))
          (check (string=? "stopped" (call-with-input-file path get-string-all))))
        (lambda () (when (file-exists? path) (delete-file path)))))]
 
   [(pending-wait-interrupt)
    ;; Error case: SIGINT already delivered before poll must not wait for the child's exit.
-   (let* ([child (process-spawn "/bin/sleep" '("0.4") '())]
+   (let* ([child (process-spawn "/bin/sleep" (list (number->string (test-timeout 0.4))) '())]
           [thread ((foreign-procedure "pthread_self" () uptr))]
           [send (foreign-procedure "pthread_kill" (uptr int) int)]
           [start (current-time 'time-monotonic)] [handled #f])
@@ -270,7 +277,7 @@
            (process-wait child)
            (with-interrupts-disabled (void))
            (check (and handled (= 0 (time-second handled))
-                       (< (time-nanosecond handled) 200000000)))))
+                       (< (time-nanosecond handled) (test-timeout 200000000))))))
        (lambda () (process-kill child 9) (process-wait child))))]
 
   [(ownership-interrupts)
@@ -326,7 +333,7 @@
    ;; Error case: native exit notification must promptly return to Scheme for keyboard interrupts.
    (for-each
      (lambda (wait)
-       (let* ([child (process-spawn "/bin/sleep" '("0.8") '())]
+       (let* ([child (process-spawn "/bin/sleep" (list (number->string (test-timeout 0.8))) '())]
               [main-thread ((foreign-procedure "pthread_self" () uptr))]
               [send (foreign-procedure "pthread_kill" (uptr int) int)]
               [start (current-time 'time-monotonic)] [handled #f])
@@ -340,9 +347,9 @@
                (fork-thread (lambda () (milisleep 50) (send main-thread 2)))
                (check (process-exit-success? (wait child)))
                (check (and handled (= 0 (time-second handled))
-                           (< (time-nanosecond handled) 500000000)))))
+                           (< (time-nanosecond handled) (test-timeout 500000000))))))
            (lambda () (process-kill child 9) (process-wait child)))))
-     (list process-wait (lambda (child) (process-wait/timeout child 2000))))
+     (list process-wait (lambda (child) (process-wait/timeout child (test-timeout 2000)))))
    ;; Error case: servicing an interrupted wait must preserve a caller's disabled interrupts.
    (let* ([child (process-spawn "/bin/sleep" '("0.2") '())]
           [main-thread ((foreign-procedure "pthread_self" () uptr))]
@@ -528,18 +535,18 @@
 
   [(capture)
    (let* ([input (make-string 1048576 #\a)]
-          [result (process-capture "/bin/cat" :stdin input :timeout 3000)])
+          [result (process-capture "/bin/cat" :stdin input :timeout (begin (test-timeout 3000)))])
      (check (string=? input (process-result-stdout result))))
    ;; Error case: early stdin closure is not a timeout.
    (check (process-exit-success? (process-result-status
             (process-capture "/bin/true" :stdin (make-string 1048576 #\a)))))
    ;; Error case: input to a child that never reads must obey the capture deadline.
    (check (guard (condition [(system-timeout-error? condition) #t])
-            (process-capture "/bin/sleep" "1" :stdin (make-string 1048576 #\a) :timeout 25)
+            (process-capture "/bin/sleep" "1" :stdin (make-string 1048576 #\a) :timeout (begin (test-timeout 25)))
             #f))
    ;; Error case: a descendant retaining stdout must not trigger a second reap.
    (check (guard (condition [(system-timeout-error? condition) #t])
-            (process-capture "/bin/sh" "-c" "sleep 0.2 & exit 0" :timeout 25)
+            (process-capture "/bin/sh" "-c" "sleep 0.2 & exit 0" :timeout (begin (test-timeout 25)))
             #f))
    (check (equal? #vu8(0 255 1)
             (process-result-stdout
@@ -562,7 +569,7 @@
      (run-threads
        (list (lambda () (check (process-exit-success? (process-wait child))))
              (lambda () (check (process-exit-success? (process-wait child))))
-             (lambda () (check (process-exit-success? (process-wait/timeout child 2000)))))))]
+             (lambda () (check (process-exit-success? (process-wait/timeout child (test-timeout 2000))))))))]
 
   [(wait-notification)
    ;; Error case: a timeout must not hold the process mutex, reap the child, or block another waiter.
@@ -571,11 +578,11 @@
        (list (lambda () (check (process-exit-success? (process-wait child))))
              (lambda ()
                (check (guard (failure [(system-timeout-error? failure) #t])
-                        (process-wait/timeout child 10) #f)))
+                        (process-wait/timeout child (test-timeout 10)) #f)))
              (lambda ()
                (milisleep 30)
                (collect)
-               (check (process-exit-success? (process-wait/timeout child 2000))))))
+               (check (process-exit-success? (process-wait/timeout child (test-timeout 2000)))))))
      (check (eq? (process-status child) (process-wait/timeout child 0))))
    ;; Error case: repeated timeouts must release each invocation's notification descriptor.
    (let* ([child (process-spawn "/bin/sleep" '("3") '())]

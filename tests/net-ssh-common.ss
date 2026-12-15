@@ -1,3 +1,5 @@
+(import (cspp system process))
+
 (define with-env
   (lambda (name value proc)
     (let ([old (getenv name)])
@@ -6,27 +8,25 @@
         proc
         (lambda () (putenv name (or old "")))))))
 
-(define run-command!
-  (lambda (who cmd)
-    (unless (= (system cmd) 0)
-      (errorf who "command failed: ~a" cmd))))
-
 (define wait-for-ready-server
   (lambda (host port)
-    (let loop ([attempt 50])
+    (let loop ([attempt (test-timeout 50)])
       (if (fx= attempt 0)
           (errorf 'wait-for-ready-server "server did not start on ~a:~a" host port)
           (guard (c [else
                      (milisleep 50)
                      (loop (fx1- attempt))])
             (let ([sock (open-socket 'inet 'stream)])
-              (socket-connect! sock (make-socket-address 'inet host port))
-              (close-socket sock)
-              #t))))))
+              (dynamic-wind
+                void
+                (lambda ()
+                  (socket-connect! sock (make-socket-address 'inet host port))
+                  #t)
+                (lambda () (close-socket sock)))))))))
 
 (define wait-for-result
   (lambda (thunk)
-    (let loop ([attempt 40])
+    (let loop ([attempt (test-timeout 40)])
       (let ([x (thunk)])
         (cond
          [(net-would-block? x)
@@ -48,7 +48,7 @@
 
 (define complete-sftp-write-all-nonblocking
   (lambda (file bv start stop)
-    (let loop ([i start] [attempt 80])
+    (let loop ([i start] [attempt (test-timeout 80)])
       (cond
        [(fx= i stop)
         (fx- stop start)]
@@ -82,164 +82,135 @@
       (string-append (substring remote-root 0 (fx- n m)) "/sshd.pid"))))
 
 (define with-suspended-ssh-session-child
-  (lambda (who remote-root proc)
+  (lambda (who remote-root procedure)
     (let ([pid-path (ssh-test-server-master-pid-path remote-root)]
-          [pids-path (string-append remote-root "/.sshd-pids")])
+          [pids-path (path-build remote-root ".sshd-pids")])
       (dynamic-wind
+        void
+        (lambda ()
+          (let ([status
+                 (process-run /bin/sh "-c"
+                   "collect() {
+                      for child in $(ps -o pid= --ppid \"$1\"); do
+                        printf '%s\\n' \"$child\"
+                        collect \"$child\"
+                      done
+                    }
+                    master=$(cat \"$1\") || exit 1
+                    for attempt in 1 2 3 4; do
+                      collect \"$master\" > \"$2\"
+                      stopped=0
+                      while IFS= read -r pid; do
+                        if kill -STOP \"$pid\" 2>/dev/null; then stopped=1; fi
+                      done < \"$2\"
+                      if [ \"$stopped\" -eq 1 ]; then exit 0; fi
+                      sleep 0.05
+                    done
+                    exit 1"
+                   "stop-ssh-session" (begin pid-path) (begin pids-path)
+                   :stdout null :stderr null)])
+            (unless (process-exit-success? status)
+              (error who "could not suspend sshd session children" pid-path)))
+          (milisleep 50)
+          (procedure))
         (lambda ()
           (when (file-exists? pids-path)
-            (delete-file pids-path #f))
-          (run-command!
-           who
-           (format "sh -c 'collect() { for child in $(ps -o pid= --ppid \"$1\"); do child=$(printf \"%s\" \"$child\" | tr -d \"[:space:]\"); test -n \"$child\" || continue; printf \"%s\\n\" \"$child\"; collect \"$child\"; done; }; master=$(cat ~a); stopped=0; attempt=0; while [ \"$attempt\" -lt 4 ] && [ \"$stopped\" -eq 0 ]; do { collect \"$master\"; } > ~a; if [ -s ~a ]; then while IFS= read -r pid; do if kill -0 \"$pid\" >/dev/null 2>&1; then kill -STOP \"$pid\" >/dev/null 2>&1 || true; stopped=1; fi; done < ~a; fi; attempt=$((attempt + 1)); if [ \"$stopped\" -eq 0 ]; then sleep 0.05; fi; done; test \"$stopped\" -eq 1' >/dev/null 2>&1"
-                   pid-path
-                   pids-path
-                   pids-path
-                   pids-path))
-          (milisleep 50))
-        proc
-        (lambda ()
-          (when (file-exists? pids-path)
-            (system (format "sh -c 'while IFS= read -r pid; do kill -CONT \"$pid\"; done < ~a' >/dev/null 2>&1"
-                            pids-path))
+            (process-run /bin/sh "-c"
+              "while IFS= read -r pid; do kill -CONT \"$pid\"; done < \"$1\""
+              "resume-ssh-session" (begin pids-path) :stdout null :stderr null)
             (milisleep 50)
             (delete-file pids-path #f)))))))
 
-(define start-ssh-test-server
-  (lambda ()
+(define-mat-fixture ssh-test-server clause
+  (lambda (fixture)
     (let* ([port (reserve-loopback-port)]
            [user (or (getenv "USER") (getenv "LOGNAME")
-                     (errorf 'start-ssh-test-server "missing USER/LOGNAME environment variable"))]
-           [root (format "/tmp/cspp-net-ssh-~a" port)]
-           [home (string-append root "/home")]
-           [ssh-dir (string-append home "/.ssh")]
-           [host-key (string-append root "/ssh_host_ed25519_key")]
-           [authorized-keys (string-append root "/authorized_keys")]
-           [pid-path (string-append root "/sshd.pid")]
-           [log-path (string-append root "/sshd.log")]
-           [config-path (string-append root "/sshd_config")]
-           [remote-root (string-append root "/remote")])
-      (when (file-exists? root)
-        (file-removetree root #f))
+                     (error 'ssh-test-server "missing USER/LOGNAME environment variable"))]
+           [root (mat-fixture-directory fixture)]
+           [home (path-build root "home")]
+           [ssh-dir (path-build home ".ssh")]
+           [private-key (path-build ssh-dir "id_ed25519")]
+           [host-key (path-build root "ssh_host_ed25519_key")]
+           [authorized-keys (path-build root "authorized_keys")]
+           [known-hosts (path-build ssh-dir "known_hosts")]
+           [pid-path (path-build root "sshd.pid")]
+           [log-path (path-build root "sshd.log")]
+           [config-path (path-build root "sshd_config")]
+           [remote-root (path-build root "remote")])
       (mkdirs ssh-dir)
-      (mkdirs (string-append remote-root "/nested"))
-      (write-bytevector-file (string-append remote-root "/hello.txt") (string->utf8 "hello sftp"))
-      (write-bytevector-file (string-append remote-root "/nested/base.txt") (string->utf8 "abcdef"))
-      (run-command! 'start-ssh-test-server
-                    (format "ssh-keygen -q -t ed25519 -N '' -f ~a >/dev/null 2>&1"
-                            (string-append ssh-dir "/id_ed25519")))
-      (run-command! 'start-ssh-test-server
-                    (format "cp ~a ~a >/dev/null 2>&1"
-                            (string-append ssh-dir "/id_ed25519.pub")
-                            authorized-keys))
-      (run-command! 'start-ssh-test-server
-                    (format "ssh-keygen -q -t ed25519 -N '' -f ~a >/dev/null 2>&1"
-                            host-key))
-      (run-command! 'start-ssh-test-server
-                    (format "sh -c 'printf \"[127.0.0.1]:~a \" > ~a && ssh-keygen -y -f ~a >> ~a'"
-                            port
-                            (string-append ssh-dir "/known_hosts")
-                            host-key
-                            (string-append ssh-dir "/known_hosts")))
-      (run-command! 'start-ssh-test-server
-                    (format "chmod 700 ~a && chmod 600 ~a ~a ~a ~a >/dev/null 2>&1"
-                            ssh-dir
-                            (string-append ssh-dir "/id_ed25519")
-                            (string-append ssh-dir "/known_hosts")
-                            authorized-keys
-                            host-key))
+      (mkdirs (path-build remote-root "nested"))
+      (write-bytevector-file (path-build remote-root "hello.txt") (string->utf8 "hello sftp"))
+      (write-bytevector-file (path-build remote-root "nested/base.txt") (string->utf8 "abcdef"))
+      (process-run/check ssh-keygen "-q" "-t" "ed25519" "-N" "" "-f" (begin private-key))
+      (process-run/check cp (string-append private-key ".pub") (begin authorized-keys))
+      (process-run/check ssh-keygen "-q" "-t" "ed25519" "-N" "" "-f" (begin host-key))
+      (let ([key (process-capture/check ssh-keygen "-y" "-f" (begin host-key))])
+        (write-bytevector-file known-hosts
+          (string->utf8 (format "[127.0.0.1]:~a ~a" port (process-result-stdout key)))))
+      (process-run/check chmod "700" (begin ssh-dir))
+      (process-run/check chmod "600" (begin private-key) (begin known-hosts)
+        (begin authorized-keys) (begin host-key))
       (write-bytevector-file
-       config-path
-       (string->utf8
-        (format "Port ~a\nListenAddress 127.0.0.1\nHostKey ~a\nPidFile ~a\nAuthorizedKeysFile ~a\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nChallengeResponseAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nPermitRootLogin prohibit-password\nStrictModes no\nLogLevel ERROR\nAcceptEnv CSPP_TEST_ENV\nSubsystem sftp internal-sftp\nAllowUsers ~a\n"
-                port
-                host-key
-                pid-path
-                authorized-keys
-                user)))
-      (run-command! 'start-ssh-test-server
-                    (format "$(command -v sshd) -f ~a -E ~a >/dev/null 2>&1 & echo $! > ~a"
-                            config-path
-                            log-path
-                            pid-path))
-      (wait-for-ready-server "127.0.0.1" port)
-      (values remote-root
-              home
-              port
-              user
-              (lambda ()
-                (when (file-exists? pid-path)
-                  (system (format "kill $(cat ~a) >/dev/null 2>&1" pid-path))
-                  (milisleep 50))
-                (when (file-exists? root)
-                  (file-removetree root #f)))))))
+        config-path
+        (string->utf8
+          (format "Port ~a\nListenAddress 127.0.0.1\nHostKey ~s\nPidFile ~s\nAuthorizedKeysFile ~s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nChallengeResponseAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nPermitRootLogin prohibit-password\nStrictModes no\nLogLevel ERROR\nAcceptEnv CSPP_TEST_ENV\nSubsystem sftp internal-sftp\nAllowUsers ~a\n"
+            port host-key pid-path authorized-keys user)))
+      (let* ([lookup (process-capture-shell "command -v sshd" :success '(0))]
+             [program (string-trim-right (process-result-stdout lookup) #\newline)]
+             [child (mat-fixture-spawn fixture program (list "-D" "-f" config-path "-E" log-path)
+                      '((stdin . null) (stdout . null) (stderr . null)))])
+        (mat-fixture-cleanup! fixture
+          (lambda ()
+            (process-terminate child)
+            (unless (process-wait/timeout child (test-timeout 3000))
+              (error 'ssh-test-server "sshd failed to stop"))))
+        (guard (failure [else
+                         (error 'ssh-test-server "sshd failed to start"
+                                (and (file-exists? log-path) (call-with-input-file log-path get-string-all)) failure)])
+          (wait-for-ready-server "127.0.0.1" port))
+        (list remote-root home port user)))))
+
+(define-syntax with-ssh-test-server
+  (syntax-rules ()
+    [(_ (remote-root home port user) body ...)
+     (mat-with-fixtures ([server (ssh-test-server)])
+       (apply (lambda (remote-root home port user) body ...) server))]))
 
 (define with-test-ssh-channel
   (lambda (command proc)
-    (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-      (dynamic-wind
-        void
+    (with-ssh-test-server (remote-root home port user)
+      (with-env "HOME" home
         (lambda ()
-          (with-env
-           "HOME"
-           home
-           (lambda ()
-             (let ([session (ssh-open "127.0.0.1" port user)])
-               (dynamic-wind
-                 void
-                 (lambda ()
-                   (ssh-auth-publickey! session user)
-                   (let ([channel (ssh-exec session command)])
-                     (dynamic-wind
-                       void
-                       (lambda () (proc channel))
-                       (lambda () (ssh-close-channel channel)))))
-                 (lambda () (ssh-close session)))))))
-        stop-server))))
+          (call-with-ssh-session "127.0.0.1" port user
+            (lambda (session)
+              (ssh-auth-publickey! session user)
+              (let ([channel (ssh-exec session command)])
+                (dynamic-wind
+                  void
+                  (lambda () (proc channel))
+                  (lambda () (ssh-close-channel channel)))))))))))
 
 (define with-test-sftp-session
   (lambda (procedure)
-    (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-      (dynamic-wind
-        void
+    (with-ssh-test-server (remote-root home port user)
+      (with-env "HOME" home
         (lambda ()
-          (with-env
-           "HOME" home
-           (lambda ()
-             (let ([ssh-session (ssh-open "127.0.0.1" port user)])
-               (dynamic-wind
-                 void
-                 (lambda ()
-                   (ssh-auth-publickey! ssh-session user)
-                   (let ([sftp-session (sftp-open ssh-session)])
-                     (dynamic-wind
-                       void
-                       (lambda () (procedure sftp-session remote-root))
-                       (lambda () (sftp-close sftp-session)))))
-                 (lambda () (ssh-close ssh-session)))))))
-        stop-server))))
+          (call-with-ssh-session "127.0.0.1" port user
+            (lambda (session)
+              (ssh-auth-publickey! session user)
+              (call-with-sftp-session session
+                (lambda (sftp) (procedure sftp remote-root))))))))))
 
 (define with-test-scp-session
   (lambda (procedure)
-    (let-values ([(remote-root home port user stop-server) (start-ssh-test-server)])
-      (dynamic-wind
-        void
+    (with-ssh-test-server (remote-root home port user)
+      (with-env "HOME" home
         (lambda ()
-          (with-env
-           "HOME" home
-           (lambda ()
-             (let ([ssh-session (ssh-open "127.0.0.1" port user)])
-               (dynamic-wind
-                 void
-                 (lambda ()
-                   (ssh-auth-publickey! ssh-session user)
-                   (let ([scp-session (scp-open ssh-session)])
-                     (dynamic-wind
-                       void
-                       (lambda () (procedure scp-session remote-root))
-                       (lambda () (scp-close scp-session)))))
-                 (lambda () (ssh-close ssh-session)))))))
-        stop-server))))
+          (call-with-ssh-session "127.0.0.1" port user
+            (lambda (session)
+              (ssh-auth-publickey! session user)
+              (call-with-scp-session session
+                (lambda (scp) (procedure scp remote-root))))))))))
 
 (define ssh-test-pty
   (lambda (session)
@@ -330,10 +301,10 @@
         (lambda ()
           (and (timeout?
                 (lambda ()
-                  (ssh-read channel-1 4 50)))
+                  (ssh-read channel-1 4 (test-timeout 50))))
                (timeout?
                 (lambda ()
-                  (ssh-read! channel-2 buf 1 6 50)))))
+                  (ssh-read! channel-2 buf 1 6 (test-timeout 50))))))
         (lambda ()
           (ssh-close-channel channel-1)
           (ssh-close-channel channel-2))))))
@@ -357,14 +328,14 @@
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-open-channel session 50)))))
+           (ssh-open-channel session (test-timeout 50))))))
      (timeout?
       (lambda ()
         (with-suspended-ssh-session-child
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (call-with-ssh-channel session 50 ssh-channel?)))))
+           (call-with-ssh-channel session (test-timeout 50) ssh-channel?)))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
          void
@@ -375,7 +346,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-request-pty! channel 50))))))
+                 (ssh-request-pty! channel (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
@@ -387,7 +358,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-exec channel "printf late" 50))))))
+                 (ssh-exec channel "printf late" (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (let ([channel (ssh-open-channel session)])
        (dynamic-wind
@@ -399,7 +370,7 @@
                'ssh-test-setup-timeouts
                remote-root
                (lambda ()
-                 (ssh-shell channel 50))))))
+                 (ssh-shell channel (test-timeout 50)))))))
           (lambda () (ssh-close-channel channel))))
      (timeout?
       (lambda ()
@@ -407,14 +378,14 @@
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-exec session "printf late" 50)))))
+           (ssh-exec session "printf late" (test-timeout 50))))))
      (timeout?
       (lambda ()
         (with-suspended-ssh-session-child
          'ssh-test-setup-timeouts
          remote-root
          (lambda ()
-           (ssh-shell session 50))))))))
+           (ssh-shell session (test-timeout 50)))))))))
 
 (define ssh-test-port-wrappers
   (lambda (session)
@@ -696,7 +667,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-read file 16 50))))))
+                   (sftp-read file 16 (test-timeout 50)))))))
            (lambda () (sftp-close-file file))))
        (let ([file (sftp-open-file sftp read-path-2 'read)]
              [buf (make-bytevector 32 0)])
@@ -709,7 +680,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-read! file buf 2 18 50))))))
+                   (sftp-read! file buf 2 18 (test-timeout 50)))))))
            (lambda () (sftp-close-file file))))
        (let ([file (sftp-open-file sftp write-path '(write create truncate))]
              [payload (make-bytevector (* 1024 1024) 65)])
@@ -722,7 +693,7 @@
               (lambda ()
                 (timeout?
                  (lambda ()
-                   (sftp-write-all file payload 0 (bytevector-length payload) 50))))))
+                   (sftp-write-all file payload 0 (bytevector-length payload) (test-timeout 50)))))))
             (lambda () (sftp-close-file file))))))))
 
 (define run-net-sftp-test
@@ -732,12 +703,10 @@
      home
      (lambda ()
        (let ([session (ssh-open "127.0.0.1" port user)]
-             [upload-path "/tmp/cspp-net-sftp-upload.bin"]
-             [download-path "/tmp/cspp-net-sftp-download.bin"])
+             [upload-path (path-build (path-parent remote-root) "upload.bin")]
+             [download-path (path-build (path-parent remote-root) "download.bin")])
          (dynamic-wind
-           (lambda ()
-             (when (file-exists? upload-path) (delete-file upload-path))
-             (when (file-exists? download-path) (delete-file download-path)))
+           void
            (lambda ()
              (and
               (eq? (ssh-auth-publickey! session user) session)
@@ -758,10 +727,7 @@
                       upload-path
                       download-path)))
                   (lambda () (sftp-close sftp))))))
-           (lambda ()
-             (ssh-close session)
-             (when (file-exists? upload-path) (delete-file upload-path))
-             (when (file-exists? download-path) (delete-file download-path)))))))))
+           (lambda () (ssh-close session))))))))
 
 (define run-net-sftp-nonblocking-test
   (lambda (remote-root home port user)

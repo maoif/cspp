@@ -7,12 +7,14 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 cp "$project_root/Makefile" "$project_root/build-options.mk" \
    "$project_root/optional-libraries.mk" "$fixture/"
 mkdir -p "$fixture/tools" "$fixture/src/cspp/c" "$fixture/tests"
-cp "$project_root/tools/probe-optional-libraries.sh" "$fixture/tools/"
+cp "$project_root/tests/test-files.mk" "$project_root/tests/test-fixtures.mk" "$fixture/tests/"
+cp "$project_root/tools/probe-optional-libraries.sh" "$project_root/tools/build-library.ss" \
+   "$project_root/tools/compiler-options.ss" "$project_root/tools/print-library-version.ss" "$fixture/tools/"
 cd "$fixture"
 
 # Command-line paths must never replace the bundled compiler or its paired header.
-printf '%s\n' 'policy-paths:; @printf "%s\n" "$(CHEZ_SOURCE_DIR)" "$(CHEZ_BUILD_DIR)" "$(CHEZ_INSTALL_DIR)" "$(CHEZ_SCHEME)" "$(SCHEME_SCRIPT)" "$(CHEZ_INCLUDE_DIR)"' > policy.mk
-make --no-print-directory -s -f Makefile -f policy.mk policy-paths \
+printf '%s\n' 'policy-paths:; @printf "%s\n" "$(CHEZ_SOURCE_DIR)" "$(CHEZ_BUILD_DIR)" "$(CHEZ_INSTALL_DIR)" "$(CHEZ_SCHEME)" "$(SCHEME_SCRIPT)" "$(CHEZ_INCLUDE_DIR)"' >> build-options.mk
+make --no-print-directory -s policy-paths \
     PKG_CONFIG=/missing CHEZ_SOURCE_DIR=/forbidden CHEZ_BUILD_DIR=/forbidden \
     CHEZ_INSTALL_DIR=/forbidden CHEZ_SCHEME=/forbidden SCHEME_SCRIPT=/forbidden \
     CHEZ_INCLUDE_DIR=/forbidden > paths

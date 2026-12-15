@@ -180,7 +180,7 @@
                   (begin path)
                   :stdout capture
                   :stderr capture
-                  :timeout 10000)])
+                  :timeout (begin (test-timeout 10000)))])
            (equal? summary (successful-process-output result))))
 
      (xml-document?

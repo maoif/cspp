@@ -19,6 +19,7 @@
     (fields (immutable reactor %lws-http2-client-reactor)
             (immutable local-stream-limit lws-http2-client-local-stream-limit)
             (immutable native-start? lws-http2-client-native-start?)
+            (immutable identity-mutex lws-http2-client-identity-mutex)
             (mutable next-connection-id lws-http2-client-next-connection-id
                      lws-http2-client-next-connection-id-set!)
             (mutable next-stream-id lws-http2-client-next-stream-id
@@ -428,7 +429,8 @@ deterministic injected-event tests. The return value is an HTTP/2 client.
                                           tls-context-handle)])
            (lws-reactor-start! reactor)
            (%make-lws-http2-client
-            reactor local-stream-limit native-start? 0 0 0 '() '() #f)))]))
+            reactor local-stream-limit native-start? (make-mutex 'lws-http2-identities)
+            0 0 0 '() '() #f)))]))
 
   #|proc:lws-http2-client-reactor
 The `lws-http2-client-reactor` procedure returns the direct reactor owned by `client`.
@@ -456,20 +458,24 @@ record after LWS observes HTTP/2.
                      (http-request-policy-version
                       (normalized-http-request-policy request)))
           (raise-net-error who 'http "expected a normalized HTTP/2 request" request))
-        (let* ([origin (ensure-origin! client request)]
-               [stream-id (next-stream-id! client)]
-               [generation (next-generation! client)]
-               [stream
-                (%make-h2-stream
-                 client origin (h2-origin-connection-id origin) stream-id generation
-                 (request-deadline request) request
-                 (and response-sink (vector-ref response-sink 0))
-                 (if (and response-sink (fx> (vector-length response-sink) 2))
-                     (vector-ref response-sink 2) (lambda (s h) #f))
-                 (if response-sink (vector-ref response-sink 1) void)
-                 (normalized-http-request-body-factory request)
-                 #f #f '() #f '() 0 '() #f #f #f #f #f #f #f)]
-               [operation #f])
+        (let*-values ([(origin stream-id generation)
+                       ;; Request fibers share the origin table and identity counters.
+                       (with-interrupts-disabled
+                         (with-mutex (lws-http2-client-identity-mutex client)
+                           (values (ensure-origin! client request)
+                                   (next-stream-id! client)
+                                   (next-generation! client))))]
+                      [(stream)
+                       (%make-h2-stream
+                        client origin (h2-origin-connection-id origin) stream-id generation
+                        (request-deadline request) request
+                        (and response-sink (vector-ref response-sink 0))
+                        (if (and response-sink (fx> (vector-length response-sink) 2))
+                            (vector-ref response-sink 2) (lambda (s h) #f))
+                        (if response-sink (vector-ref response-sink 1) void)
+                        (normalized-http-request-body-factory request)
+                        #f #f '() #f '() 0 '() #f #f #f #f #f #f #f)]
+                      [(operation) #f])
           (set! operation
                 (make-net-operation
                  'http2

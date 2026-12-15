@@ -3,6 +3,8 @@
         (cspp net))
 
 (load "net-common.ss")
+(load "net-socket-fixture.ss")
+(load "net-tls-fixture.ss")
 
 (define websocket-test-monotonic-ms
   (lambda ()
@@ -28,22 +30,6 @@
                      fragment))])
       (thunk)
       #f)))
-
-(define start-stalled-websocket-handshake-server
-  (lambda (delay-ms)
-    (let ([listener (open-socket 'inet 'stream)])
-      (socket-set-option! listener 'reuse-address #t)
-      (socket-bind! listener (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! listener 4)
-      (let ([port (socket-address-port (socket-local-address listener))])
-        (values listener
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept listener)])
-                     (milisleep delay-ms)
-                     (close-socket client)
-                     (close-socket listener)))))))))
 
 (define start-websocket-send-with-pending
   (lambda (conn payload)
@@ -228,23 +214,15 @@
              (websocket-net-error-message?
               "websocket accept timed out"
               (lambda ()
-                (websocket-accept server 50))))
+                (websocket-accept server (test-timeout 50)))))
            (lambda ()
              (websocket-server-close server)))))
      (mat-requires (websockets)
-       (let-values ([(listener port th)
-                     (start-stalled-websocket-handshake-server 150)])
-         (dynamic-wind
-           void
-           (lambda ()
-             (websocket-net-error-message?
-              "websocket connect timed out"
-              (lambda ()
-                (websocket-connect (format "ws://127.0.0.1:~a/stall" port) 50))))
-           (lambda ()
-             (thread-join th)
-             (guard (c [else #f])
-               (close-socket listener))))))
+       (mat-with-fixtures ([port (stalled-test-socket-server)])
+         (websocket-net-error-message?
+          "websocket connect timed out"
+          (lambda ()
+            (websocket-connect (format "ws://127.0.0.1:~a/stall" port) (test-timeout 50))))))
      (mat-requires (websockets)
        (let* ([port (reserve-loopback-port)]
               [server (websocket-listen "127.0.0.1" port)]
@@ -261,11 +239,11 @@
                    (and (websocket-net-error-message?
                          "websocket receive timed out"
                          (lambda ()
-                           (websocket-recv client 50)))
+                           (websocket-recv client (test-timeout 50))))
                         (websocket-net-error-message?
                          "websocket receive timed out"
                          (lambda ()
-                           (websocket-next-message accepted 50)))))
+                           (websocket-next-message accepted (test-timeout 50))))))
                  (lambda ()
                    (when accepted
                      (websocket-close accepted))
@@ -431,7 +409,7 @@
     (when (net-would-block? answer)
       (poll (list (make-poll-target (net-would-block-resource answer)
                                     (net-would-block-events answer)))
-            100))))
+            (test-timeout 100)))))
 
 (mat net-websocket-options
      (let ([options (make-websocket-options #f '("cspp.v2" "cspp.v1") 65536 #f 500)])
@@ -473,7 +451,7 @@
                     (equal? (websocket-message-data message) "one-two-three")
                     (equal? (websocket-negotiated-subprotocol client) "cspp.v2")
                     (equal? (websocket-negotiated-subprotocol accepted) "cspp.v2")
-                    (= (websocket-send-ping client #vu8(1 2 3) 500) 3)
+                    (= (websocket-send-ping client #vu8(1 2 3) (test-timeout 500)) 3)
                     (begin
                       (websocket-close client 1000 "message complete")
                       (= (websocket-close-code client) 1000))
@@ -496,8 +474,8 @@
            void
            (lambda ()
              (set! client (websocket-connect (format "ws://127.0.0.1:~a/selected" port)
-                                             client-options 1000))
-             (set! accepted (websocket-accept server 1000))
+                                             client-options (test-timeout 1000)))
+             (set! accepted (websocket-accept server (test-timeout 1000)))
              (and (equal? "selected" (websocket-negotiated-subprotocol client))
                   (equal? "selected" (websocket-negotiated-subprotocol accepted))))
            (lambda ()
@@ -519,7 +497,7 @@
              (socket-send-all socket
                (string->utf8
                 "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"))
-             (set! accepted (websocket-accept server 1000))
+             (set! accepted (websocket-accept server (test-timeout 1000)))
              (not (websocket-negotiated-subprotocol accepted)))
            (lambda ()
              (when accepted (websocket-close accepted))
@@ -552,7 +530,7 @@
                     (socket-send-all ready
                       (string->utf8
                        "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: cspp-websocket\r\n\r\n"))))))
-             (set! accepted (websocket-accept server 1000))
+             (set! accepted (websocket-accept server (test-timeout 1000)))
              (thread-join worker)
              (and (not failure) (websocket-connection? accepted)))
            (lambda ()
@@ -568,7 +546,7 @@
        (let* ([port (reserve-loopback-port)]
               [server (websocket-listen "127.0.0.1" port)]
               [socket (open-socket 'inet 'stream)]
-              [deadline (+ (websocket-test-monotonic-ms) 15000)])
+              [deadline (+ (websocket-test-monotonic-ms) (test-timeout 15000))])
          (dynamic-wind
            void
            (lambda ()
@@ -602,7 +580,7 @@
                "websocket pong timed out"
                (lambda ()
                  (net-operation-wait
-                  (websocket-ping-operation client #vu8(9) 50))))
+                  (websocket-ping-operation client #vu8(9) (test-timeout 50)))))
               (= (websocket-close-code client) 1001)
               (equal? (websocket-close-reason client) "pong timeout")))
            (lambda ()
@@ -632,9 +610,9 @@
                (fork-thread
                 (lambda ()
                   (guard (failure [else (abox-set! worker-failure failure)])
-                    (for-each (lambda (text) (websocket-send-text accepted text 1000)) text*)
+                    (for-each (lambda (text) (websocket-send-text accepted text (test-timeout 1000))) text*)
                     (abox-set! text-sent? #t)
-                    (let ([deadline (+ (websocket-test-monotonic-ms) 2000)])
+                    (let ([deadline (+ (websocket-test-monotonic-ms) (test-timeout 2000))])
                       (let wait-for-release ()
                         (unless (or (unabox resume-peer?) (unabox stop?))
                           (when (>= (websocket-test-monotonic-ms) deadline)
@@ -649,7 +627,7 @@
                                          (net-would-block-resource answer)
                                          (net-would-block-events answer))) 10)))
                         (loop)))))))
-             (let ([deadline (+ (websocket-test-monotonic-ms) 2000)])
+             (let ([deadline (+ (websocket-test-monotonic-ms) (test-timeout 2000))])
                (let wait-for-text ()
                  (cond
                   [(unabox worker-failure) (raise (unabox worker-failure))]
@@ -657,7 +635,7 @@
                   [(>= (websocket-test-monotonic-ms) deadline)
                    (errorf 'ping-peer "text send timed out")]
                   [else (milisleep 1) (wait-for-text)])))
-             (let ([operation (websocket-ping-operation client #vu8(9) 1000)])
+             (let ([operation (websocket-ping-operation client #vu8(9) (test-timeout 1000))])
                (net-operation-step! operation)
                ;; The peer cannot pong before release. A pending step must expose readiness
                ;; or an immediate continuation, so queued text cannot hide the pong until expiry.
@@ -669,7 +647,7 @@
                         [received
                          (let read-text ([remaining text*] [messages '()])
                            (if (null? remaining) (reverse messages)
-                               (let ([message (websocket-recv client 1000)])
+                               (let ([message (websocket-recv client (test-timeout 1000))])
                                  (read-text (cdr remaining)
                                             (cons (websocket-message-data message) messages)))))])
                    (abox-set! stop? #t)
@@ -687,8 +665,7 @@
 
 (mat net-websocket-wss
      (mat-requires (openssl websockets)
-       (begin
-         (write-test-san-cert-files)
+       (mat-with-fixtures ([files (tls-san-test-files)])
          (let* ([server-context (make-tls-context 'server)]
                 [client-context (make-tls-context 'client)]
                 [port (reserve-loopback-port)]
@@ -699,12 +676,8 @@
                 [accepted #f])
            (dynamic-wind
              (lambda ()
-               (tls-context-load-cert! server-context
-                                       "/tmp/cspp-net-test-san-cert.pem")
-               (tls-context-load-private-key! server-context
-                                              "/tmp/cspp-net-test-san-key.pem")
-               (tls-context-load-ca-file! client-context
-                                          "/tmp/cspp-net-test-san-cert.pem")
+               (load-tls-test-key-pair! server-context files)
+               (tls-context-load-ca-file! client-context (car files))
                (set! server-options
                      (make-websocket-options server-context '("cspp-wss")
                                              65536 #f 500))
@@ -715,10 +688,10 @@
              (lambda ()
                (set! client
                      (websocket-connect (format "wss://127.0.0.1:~a/secure" port)
-                                        client-options 2000))
-               (set! accepted (websocket-accept server 2000))
+                                        client-options (test-timeout 2000)))
+               (set! accepted (websocket-accept server (test-timeout 2000)))
                (and (= (websocket-send-text client "secure") 6)
-                    (let ([message (websocket-recv accepted 2000)])
+                    (let ([message (websocket-recv accepted (test-timeout 2000))])
                       (and (websocket-message? message)
                            (equal? (websocket-message-data message) "secure")))))
              (lambda ()

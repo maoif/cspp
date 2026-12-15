@@ -40,6 +40,11 @@ ptr cspp_net_grpc_server_close(uptr handle) {
   return cspp_unavailable_status("grpc: disabled at build time");
 }
 
+ptr cspp_net_grpc_server_stop_serving(uptr handle) {
+  (void)handle;
+  return cspp_unavailable_status("grpc: disabled at build time");
+}
+
 ptr cspp_net_grpc_unary_call(uptr handle, const char *method, ptr payload, int start, int stop,
                                ptr metadata, int timeout_ms) {
   (void)handle;

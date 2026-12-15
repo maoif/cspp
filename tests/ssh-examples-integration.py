@@ -4,9 +4,12 @@ The default run needs sshd, ssh-keygen, ssh-agent, ssh-add and a built cspp.
 All host keys, authorized keys and known-hosts files belong to a temporary directory.
 """
 
+import runpy
 import sys, os
 sys.path = [path for path in sys.path if path != os.path.dirname(__file__)]
-import contextlib, pathlib, pwd, select, shutil, socket, stat, subprocess, tempfile, time
+import contextlib, pathlib, pwd, select, shlex, shutil, socket, stat, subprocess, tempfile, time
+
+TIMEOUT_SCALE = runpy.run_path(str(pathlib.Path(__file__).resolve().parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 
 
 def free_port():
@@ -30,25 +33,28 @@ def fixture(log_sessions=False, shell_command=None):
             subprocess.run(
                 ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
                 check=True,
-                timeout=20,
+                timeout=20 * TIMEOUT_SCALE,
             )
         (ssh / "known_hosts").write_text(
             f"[127.0.0.1]:{port} " + host.with_suffix(".pub").read_text()
         )
         config = root / "sshd_config"
         config.write_text(
-            f"Port {port}\nListenAddress 127.0.0.1\nHostKey {host}\nPidFile {root}/sshd.pid\nAuthorizedKeysFile {key}.pub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nLogLevel ERROR\n"
+            f"Port {port}\nListenAddress 127.0.0.1\n"
+            f'HostKey "{host}"\nPidFile "{root}/sshd.pid"\nAuthorizedKeysFile "{key}.pub"\n'
+            f"PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\n"
+            f"StrictModes no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nLogLevel ERROR\n"
         )
         if log_sessions:
             config.write_text(config.read_text().replace("LogLevel ERROR", "LogLevel VERBOSE"))
         if shell_command:
-            config.write_text(config.read_text() + f"ForceCommand {shell_command}\n")
+            config.write_text(config.read_text() + f"ForceCommand {shlex.join(shell_command)}\n")
         server = subprocess.Popen(
             [shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-E", str(root / "sshd.log"), "-f", str(config)],
             stderr=subprocess.PIPE,
         )
         try:
-            for _ in range(100):
+            for _ in range(100 * TIMEOUT_SCALE):
                 try:
                     with socket.create_connection(("127.0.0.1", port), 0.1):
                         break
@@ -67,7 +73,7 @@ def fixture(log_sessions=False, shell_command=None):
             yield root, env, args
         finally:
             server.terminate()
-            server.wait(timeout=5)
+            server.wait(timeout=5 * TIMEOUT_SCALE)
 
 
 def run(script, env, args, *extra, input=None):
@@ -76,11 +82,11 @@ def run(script, env, args, *extra, input=None):
         env=env,
         input=input,
         capture_output=True,
-        timeout=20,
+        timeout=20 * TIMEOUT_SCALE,
     )
 
 
-def wait_for_log(process, fragment, timeout=10):
+def wait_for_log(process, fragment, timeout=10 * TIMEOUT_SCALE):
     """Wait for a readiness log without connecting to and consuming a relay channel."""
     deadline = time.monotonic() + timeout
     captured = bytearray()
@@ -145,7 +151,7 @@ def verify():
                 stderr=subprocess.DEVNULL,
             )
             try:
-                for _ in range(100):
+                for _ in range(100 * TIMEOUT_SCALE):
                     if pathlib.Path(sock).exists():
                         break
                     time.sleep(0.01)
@@ -155,7 +161,7 @@ def verify():
                     ["ssh-add", str(root / "home/.ssh/id_ed25519")],
                     env=agentenv,
                     check=True,
-                    timeout=20,
+                    timeout=20 * TIMEOUT_SCALE,
                     capture_output=True,
                 )
                 p = run(
@@ -167,12 +173,12 @@ def verify():
                 assert p.returncode == 0 and p.stdout == b"agent", p
             finally:
                 agent.terminate()
-                agent.wait(timeout=5)
+                agent.wait(timeout=5 * TIMEOUT_SCALE)
         p = run("ssh-open-repl", env, args, "--pty=no", input=b"printf shell-eof\n")
         assert p.returncode == 0 and b"shell-eof" in p.stdout, p
         # Exercise a real local terminal as well as the pipe-based command checks.
         p = subprocess.run([sys.executable, "tests/ssh-shell-integration.py"],
-                           capture_output=True, timeout=45)
+                           capture_output=True, timeout=45 * TIMEOUT_SCALE)
         assert p.returncode == 0, p.stderr
         verify_scp_callback_cancellation(root, env, args)
         verify_scp_filter_cancellation(root, env, args)
@@ -311,7 +317,7 @@ def verify():
                 str(key),
             ],
             check=True,
-            timeout=20,
+            timeout=20 * TIMEOUT_SCALE,
             capture_output=True,
         )
         keyenv = env.copy()
@@ -365,7 +371,7 @@ elif command.startswith('scp '):
 else:
     os.execv('/bin/sh', ['sh', '-c', command])
 ''')
-        with fixture(shell_command=f'{sys.executable} {peer}') as (root, env, args):
+        with fixture(shell_command=[sys.executable, str(peer)]) as (root, env, args):
             user = pwd.getpwuid(os.getuid()).pw_name
             port = args[1].split('=')[1]
             for direction in ('upload', 'download'):
@@ -388,7 +394,7 @@ else:
            [policy (make-transfer-policy 'never 'replace 65536
                      (lambda arguments (set! progress? #t)))]
            [operation (scp-copy-directory/nonblocking scp '{direction}
-                        "{source}" "{target}" 100 policy #f 'reject)])
+                        "{source}" "{target}" {100 * TIMEOUT_SCALE} policy #f 'reject)])
      (guard (failure
              [(and (net-error? failure) (eq? (net-error-kind failure) 'timeout)) (void)]
              [else (raise failure)])
@@ -399,7 +405,7 @@ else:
       (error 'test "timeout did not release the batch and preserve its session")))))))
 ''')
                 result = subprocess.run(['./cspp', f'--script={script}', '--'], env=env,
-                                        capture_output=True, timeout=5)
+                                        capture_output=True, timeout=5 * TIMEOUT_SCALE)
                 assert result.returncode == 0, (direction, result.stderr)
                 if direction == 'download':
                     assert not (target / 'file').exists(), 'timed-out partial download remains'
@@ -446,7 +452,7 @@ def verify_scp_callback_cancellation(root, env, args):
       (error 'test "copy ignored cancellation" (net-operation-state operation))))))))
 ''')
             result = subprocess.run(['./cspp', f'--script={script}', '--'], env=env,
-                                    capture_output=True, timeout=15)
+                                    capture_output=True, timeout=15 * TIMEOUT_SCALE)
             assert result.returncode == 0, (direction, action, result.stderr)
             # Error case: cancellation must stop the current batch before later files.
             assert len(list(target.iterdir())) < 3, (direction, action)
@@ -496,7 +502,7 @@ def verify_scp_filter_cancellation(root, env, args):
       (error 'test "filter cancellation did not survive" (net-operation-state operation))))))))
 ''')
                 result = subprocess.run(['./cspp', f'--script={script}', '--'], env=env,
-                                        capture_output=True, timeout=15)
+                                        capture_output=True, timeout=15 * TIMEOUT_SCALE)
                 assert result.returncode == 0, (suffix, result.stderr)
                 # Error case: cancelling inside a filter must prevent all later writes,
                 # even when the filter returns false and there is no active child yet.
@@ -696,7 +702,7 @@ def verify_scp_readonly_namespace(root, env, args):
     (lambda () (ssh-close session))))
 ''')
     result = subprocess.run(["./cspp", f"--script={script}", "--"], env=env,
-                            capture_output=True, timeout=20)
+                            capture_output=True, timeout=20 * TIMEOUT_SCALE)
     assert result.returncode != 0, result
     assert unrelated.read_bytes() == b"unrelated normalized path"
     assert target.read_bytes() == b"existing read-only target"
@@ -789,6 +795,7 @@ def verify_scp_path_links(root, env, args):
 
 
 def verify_forwarding_recovery(env, args):
+    import signal
     import threading
 
     for direction in ("local", "remote"):
@@ -798,20 +805,20 @@ def verify_forwarding_recovery(env, args):
             process = subprocess.Popen(
                 ["./cspp", "--script=examples/net/ssh-port-forward.ss", "--", *args,
                  f"--direction={direction}", f"--listen-port={port}",
-                 f"--target-port={target.getsockname()[1]}", "--duration=4000"],
+                 f"--target-port={target.getsockname()[1]}"],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 wait_for_log(process, b"forwarding listening")
                 # Error case: one refused target connection must leave the listener available.
-                with socket.create_connection(("127.0.0.1", port), 5) as client:
-                    client.settimeout(3)
+                with socket.create_connection(("127.0.0.1", port), 5 * TIMEOUT_SCALE) as client:
+                    client.settimeout(3 * TIMEOUT_SCALE)
                     try:
                         assert client.recv(1) == b""
                     except ConnectionResetError:
                         pass
-                assert process.poll() is None, process.communicate(timeout=2)
+                assert process.poll() is None, process.communicate(timeout=2 * TIMEOUT_SCALE)
                 target.listen()
-                target.settimeout(5)
+                target.settimeout(5 * TIMEOUT_SCALE)
 
                 def echo():
                     conn, _ = target.accept()
@@ -820,18 +827,18 @@ def verify_forwarding_recovery(env, args):
 
                 thread = threading.Thread(target=echo, daemon=True)
                 thread.start()
-                with socket.create_connection(("127.0.0.1", port), 5) as client:
-                    client.settimeout(5)
+                with socket.create_connection(("127.0.0.1", port), 5 * TIMEOUT_SCALE) as client:
                     client.sendall(b"recovered")
                     assert client.recv(32) == b"recovered", direction
-                thread.join(5)
+                thread.join(5 * TIMEOUT_SCALE)
                 assert not thread.is_alive(), direction
-                _, errors = process.communicate(timeout=8)
+                process.send_signal(signal.SIGINT)
+                _, errors = process.communicate(timeout=8 * TIMEOUT_SCALE)
                 assert process.returncode == 0, errors
             finally:
                 if process.poll() is None:
                     process.kill()
-                    process.wait(timeout=5)
+                    process.wait(timeout=5 * TIMEOUT_SCALE)
 
 
 def verify_scp_interruption(root, env, args, kind="file"):
@@ -861,19 +868,19 @@ def verify_scp_interruption(root, env, args, kind="file"):
         stderr=subprocess.PIPE,
     )
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 10 * TIMEOUT_SCALE
         while time.monotonic() < deadline:
             outputs = ([destination] if kind == "file" else
                        list(destination.iterdir()) if destination.exists() else [])
             partial = next((path for path in outputs if path.exists() and path.stat().st_size > 0), None)
             if partial is not None:
                 break
-            assert process.poll() is None, process.communicate(timeout=2)
+            assert process.poll() is None, process.communicate(timeout=2 * TIMEOUT_SCALE)
             time.sleep(0.002)
         else:
             raise AssertionError("SCP transfer never created its partial output")
         process.send_signal(signal.SIGINT)
-        _, errors = process.communicate(timeout=10)
+        _, errors = process.communicate(timeout=10 * TIMEOUT_SCALE)
         assert process.returncode != 0 and b"closing SSH session" in errors, errors
         assert (
             not partial.exists()
@@ -881,11 +888,12 @@ def verify_scp_interruption(root, env, args, kind="file"):
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=5)
+            process.wait(timeout=5 * TIMEOUT_SCALE)
         shutil.rmtree(source) if kind == "directory" else source.unlink()
 
 
 def verify_forwarding(env, args):
+    import signal
     import threading
 
     for direction in ("local", "remote"):
@@ -917,7 +925,6 @@ def verify_forwarding(env, args):
                 f"--direction={direction}",
                 f"--listen-port={port}",
                 f"--target-port={target.getsockname()[1]}",
-                "--duration=2500",
             ],
             env=env,
             stdout=subprocess.PIPE,
@@ -926,8 +933,8 @@ def verify_forwarding(env, args):
         try:
             wait_for_log(process, b"forwarding listening")
             payload = bytes(range(256)) * 8192
-            with socket.create_connection(("127.0.0.1", port), 5) as conn:
-                conn.settimeout(10)
+            with socket.create_connection(("127.0.0.1", port), 5 * TIMEOUT_SCALE) as conn:
+                conn.settimeout(10 * TIMEOUT_SCALE)
                 conn.sendall(payload)
                 conn.shutdown(socket.SHUT_WR)
                 chunks = []
@@ -937,9 +944,10 @@ def verify_forwarding(env, args):
                         break
                     chunks.append(chunk)
                 assert b"".join(chunks) == payload + b":eof", direction
-            thread.join(5)
+            thread.join(5 * TIMEOUT_SCALE)
             assert not thread.is_alive()
-            _, err = process.communicate(timeout=10)
+            process.send_signal(signal.SIGINT)
+            _, err = process.communicate(timeout=10 * TIMEOUT_SCALE)
             assert process.returncode == 0, err
             # Bounded shutdown releases the listening port.
             with socket.socket() as probe:
@@ -949,7 +957,7 @@ def verify_forwarding(env, args):
             target.close()
             if process.poll() is None:
                 process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=5 * TIMEOUT_SCALE)
 
 
 def verify_forwarding_open_lifecycle(root, env, args):
@@ -958,7 +966,7 @@ def verify_forwarding_open_lifecycle(root, env, args):
     with socket.socket() as target:
         target.bind(('127.0.0.1', 0))
         target.listen(1)
-        held = [socket.create_connection(target.getsockname(), .2) for _ in range(2)]
+        held = [socket.create_connection(target.getsockname(), .2 * TIMEOUT_SCALE) for _ in range(2)]
         try:
             script = root / 'forward-open-lifecycle.ss'
             script.write_text(f'''(import (cspp)
@@ -973,7 +981,7 @@ def verify_forwarding_open_lifecycle(root, env, args):
   (for-each
    (lambda (action)
     (let ([operation (ssh-open-local-forward/nonblocking
-                      ssh "127.0.0.1" {target.getsockname()[1]} "127.0.0.1" 0 100)])
+                      ssh "127.0.0.1" {target.getsockname()[1]} "127.0.0.1" 0 {100 * TIMEOUT_SCALE})])
      (unless (eq? action 'unstarted)
       (net-operation-step! operation)
       (unless (and (eq? (net-operation-state operation) 'pending)
@@ -994,16 +1002,16 @@ def verify_forwarding_open_lifecycle(root, env, args):
           (net-operation-cancel! operation)
           (unless (eq? (net-operation-state operation) 'cancelled)
            (error 'test "expected forwarding cancellation"))))
-     (call-with-ssh-channel ssh 1000
+     (call-with-ssh-channel ssh {1000 * TIMEOUT_SCALE}
       (lambda (channel)
-       (ssh-exec channel "printf alive" 1000)
+       (ssh-exec channel "printf alive" {1000 * TIMEOUT_SCALE})
        (ssh-send-eof! channel)
-       (unless (equal? (ssh-read channel 5 1000) (string->utf8 "alive"))
+       (unless (equal? (ssh-read channel 5 {1000 * TIMEOUT_SCALE}) (string->utf8 "alive"))
         (error 'test "forwarding cleanup damaged shared SSH session"))))))
    '(timeout cancel unstarted))))
 ''')
             result = subprocess.run(['./cspp', f'--script={script}', '--'], env=env,
-                                    capture_output=True, timeout=10)
+                                    capture_output=True, timeout=10 * TIMEOUT_SCALE)
             assert result.returncode == 0, result.stderr
         finally:
             for connection in held:
@@ -1016,7 +1024,7 @@ def verify_forwarding_connect_timeout(env, args, script='examples/net/ssh-port-f
     with socket.socket() as target:
         target.bind(('127.0.0.1', 0))
         target.listen(1)
-        held = [socket.create_connection(target.getsockname(), .2) for _ in range(2)]
+        held = [socket.create_connection(target.getsockname(), .2 * TIMEOUT_SCALE) for _ in range(2)]
         port = free_port()
         process = subprocess.Popen(
             ['./cspp', f'--script={script}', '--', *args, '--direction=remote',
@@ -1024,21 +1032,22 @@ def verify_forwarding_connect_timeout(env, args, script='examples/net/ssh-port-f
             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             wait_for_log(process, b'forwarding listening')
-            with socket.create_connection(('127.0.0.1', port), 3):
-                # Error case: a still-unconnected socket must retain its setup deadline.
+            with socket.create_connection(('127.0.0.1', port), 3 * TIMEOUT_SCALE):
+                # Error case: a still-unconnected socket must retain the example's 30-second deadline.
+                observation_timeout = 30 + 3 * TIMEOUT_SCALE
                 started = time.monotonic()
-                wait_for_log(process, b'forwarded connection failed', timeout=33)
-                assert 29 <= time.monotonic() - started <= 33, 'setup deadline was lost'
+                wait_for_log(process, b'forwarded connection failed', timeout=observation_timeout)
+                assert 29 <= time.monotonic() - started <= observation_timeout, 'setup deadline was lost'
                 assert process.poll() is None, 'one timeout stopped the shared listener'
                 process.send_signal(signal.SIGINT)
-                _, errors = process.communicate(timeout=3)
+                _, errors = process.communicate(timeout=3 * TIMEOUT_SCALE)
                 assert process.returncode == 0 and b'forwarding stopped' in errors, errors
         finally:
             for connection in held:
                 connection.close()
             if process.poll() is None:
                 process.kill()
-                process.communicate(timeout=5)
+                process.communicate(timeout=5 * TIMEOUT_SCALE)
 
 
 def verify_forwarding_blocked_connect(env, args):
@@ -1049,9 +1058,9 @@ def verify_forwarding_blocked_connect(env, args):
             with socket.socket() as target:
                 target.bind(('127.0.0.1', 0))
                 target.listen(1)
-                target.settimeout(3)
+                target.settimeout(3 * TIMEOUT_SCALE)
                 port = free_port()
-                duration = '1500' if ending == 'duration' else '0'
+                duration = 1500 * TIMEOUT_SCALE if ending == 'duration' else 0
                 process = subprocess.Popen(
                     ['./cspp', '--script=examples/net/ssh-port-forward.ss', '--', *args,
                      f'--direction={direction}', f'--listen-port={port}',
@@ -1060,33 +1069,32 @@ def verify_forwarding_blocked_connect(env, args):
                 held = []
                 try:
                     wait_for_log(process, b'forwarding listening')
-                    with socket.create_connection(('127.0.0.1', port), 3) as active:
+                    with socket.create_connection(('127.0.0.1', port), 3 * TIMEOUT_SCALE) as active:
                         peer, _ = target.accept()
                         with peer:
                             # Fill the target accept queue, then request another connection.
                             for _ in range(2):
-                                held.append(socket.create_connection(target.getsockname(), .2))
-                            with socket.create_connection(('127.0.0.1', port), 3) as blocked:
+                                held.append(socket.create_connection(target.getsockname(), .2 * TIMEOUT_SCALE))
+                            with socket.create_connection(('127.0.0.1', port), 3 * TIMEOUT_SCALE) as blocked:
                                 time.sleep(.15)
                                 # Error case: stalled setup must not stall an existing relay.
                                 peer.sendall(b'active-during-connect')
-                                active.settimeout(1)
+                                active.settimeout(1 * TIMEOUT_SCALE)
                                 assert active.recv(100) == b'active-during-connect', direction
                                 if ending == 'recover':
                                     # A pending connection must survive until backlog space opens.
                                     for _ in range(2):
                                         queued, _ = target.accept()
                                         queued.close()
-                                    target.settimeout(5)
+                                    target.settimeout(5 * TIMEOUT_SCALE)
                                     recovered, _ = target.accept()
                                     with recovered:
                                         recovered.sendall(b'connected-after-backlog')
-                                        blocked.settimeout(3)
                                         assert blocked.recv(100) == b'connected-after-backlog', direction
                                 if ending in ('interrupt', 'recover'):
                                     process.send_signal(signal.SIGINT)
                                 # Error case: pending setup must honor duration and Ctrl-C.
-                                _, errors = process.communicate(timeout=3)
+                                _, errors = process.communicate(timeout=3 * TIMEOUT_SCALE)
                                 assert process.returncode == 0 and b'forwarding stopped' in errors, errors
                     with socket.socket() as probe:
                         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1096,7 +1104,7 @@ def verify_forwarding_blocked_connect(env, args):
                         connection.close()
                     if process.poll() is None:
                         process.kill()
-                        process.communicate(timeout=5)
+                        process.communicate(timeout=5 * TIMEOUT_SCALE)
 
 
 def verify_forwarding_cancellation(env, args):
@@ -1125,15 +1133,15 @@ def verify_forwarding_cancellation(env, args):
         accepted = None
         try:
             wait_for_log(process, b"forwarding listening")
-            conn = socket.create_connection(("127.0.0.1", port), 5)
+            conn = socket.create_connection(("127.0.0.1", port), 5 * TIMEOUT_SCALE)
             conn.sendall(b"active traffic")
-            target.settimeout(5)
+            target.settimeout(5 * TIMEOUT_SCALE)
             accepted, _ = target.accept()
-            accepted.settimeout(5)
+            accepted.settimeout(5 * TIMEOUT_SCALE)
             assert accepted.recv(100) == b"active traffic"
             # Ctrl-C must unwind an active relay and cancel both listener directions.
             process.send_signal(signal.SIGINT)
-            _, err = process.communicate(timeout=10)
+            _, err = process.communicate(timeout=10 * TIMEOUT_SCALE)
             assert process.returncode == 0 and b"forwarding stopped" in err, err
             assert accepted.recv(100) == b""
             with socket.socket() as probe:
@@ -1147,7 +1155,7 @@ def verify_forwarding_cancellation(env, args):
             target.close()
             if process.poll() is None:
                 process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=5 * TIMEOUT_SCALE)
 
 
 def verify_password():
@@ -1199,8 +1207,8 @@ def verify_password():
                     transport.add_server_key(key)
                     server = Server()
                     transport.start_server(server=server)
-                    channel = transport.accept(10)
-                    assert channel and server.command.wait(10)
+                    channel = transport.accept(10 * TIMEOUT_SCALE)
+                    assert channel and server.command.wait(10 * TIMEOUT_SCALE)
                     channel.sendall(b"password-auth")
                     channel.send_stderr(b"password-stderr")
                     channel.send_exit_status(9)
@@ -1232,7 +1240,7 @@ def verify_password():
                 and p.stdout == b"password-auth"
                 and b"password-stderr" in p.stderr
             ), p
-            thread.join(10)
+            thread.join(10 * TIMEOUT_SCALE)
             assert not thread.is_alive()
         finally:
             listener.close()

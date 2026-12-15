@@ -1,14 +1,13 @@
 """Exercise rich module composition without loading the CSPP or rich facades."""
+import runpy
 import json
 from pathlib import Path
-import platform
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# RISC-V CI needs twice the x86 watchdog budget.
-TIMEOUT_SCALE = 2 if platform.machine() == "riscv64" else 1
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 SCHEME = ROOT / ".chezscheme-install" / "bin" / "scheme"
 
 CASES = (

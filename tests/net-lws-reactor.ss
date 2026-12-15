@@ -9,7 +9,7 @@
 
 (define wait-until
   (lambda (predicate)
-    (let loop ([remaining 200])
+    (let loop ([remaining (test-timeout 200)])
       (cond
        [(predicate) #t]
        [(zero? remaining) #f]
@@ -26,13 +26,16 @@
                  entry
                  (loop (+ index 1))))))))
 
+(define-mat-fixture lws-test-context clause
+  (lambda (fixture)
+    (let ([context (lws-context-open 32 16)])
+      (mat-fixture-cleanup! fixture (lambda () (lws-context-close context)))
+      context)))
+
 (define call-with-lws-context
   (lambda (procedure)
-    (let ([context (lws-context-open 32 16)])
-      (dynamic-wind
-        void
-        (lambda () (procedure context))
-        (lambda () (lws-context-close context))))))
+    (mat-with-fixtures ([context (lws-test-context)])
+      (procedure context))))
 
 (mat net-lws-context-lifecycle
      (mat-requires (websockets)
@@ -110,7 +113,7 @@
                                 (milisleep 10)
                                 (collect)
                                 (lws-context-wakeup context)))]
-                     [ready (service context 1000)])
+                     [ready (service context (test-timeout 1000))])
                 (thread-join worker)
       (and (positive? ready)
                      (null? (poll-target-ready-events

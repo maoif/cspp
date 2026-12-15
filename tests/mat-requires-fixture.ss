@@ -3,6 +3,11 @@
 
 (define mat-requires-test-ran? #f)
 
+(define-mat-fixture mat-requires-fixture-probe clause
+  (lambda (fixture)
+    (set! mat-requires-test-ran? #t)
+    (error 'fixture "disabled fixture must not run")))
+
 (define mat-requires-check
   (lambda (value message)
     (unless value
@@ -14,7 +19,7 @@
       (let ([output
              (call-with-string-output-port
               (lambda (port)
-                (parameterize ([mat-output port] [mat-skipped 0] [optimize-level 2])
+                (parameterize ([mat-output port] [mat-failed? #f] [mat-skipped 0] [optimize-level 2])
                   (eval expression)
                   (set! skipped (mat-skipped)))))])
         (values output skipped)))))
@@ -63,9 +68,10 @@
                   (mat-requires-capture
                    `(mat requirement-disabled
                       (mat-requires (,(car disabled))
-                        (begin
-                          (set! mat-requires-test-ran? #t)
-                          (error 'fixture "disabled body must not run")))
+                        (mat-with-fixtures ([resource (mat-requires-fixture-probe)])
+                          (begin
+                            (set! mat-requires-test-ran? #t)
+                            (error 'fixture "disabled body must not run"))))
                       #t))])
       (mat-requires-check
        (and (not mat-requires-test-ran?) (= skipped 1)
@@ -73,7 +79,7 @@
             (string-contains? output (symbol->string (car disabled)))
             (not (string-contains? output "Bug"))
             (not (string-contains? output "Error")))
-       "disabled requirement evaluated its body or reported a failure")))
+       "disabled requirement acquired its fixture, evaluated its body, or reported a failure")))
 
   (set! mat-requires-test-ran? #f)
   (let-values ([(output skipped)

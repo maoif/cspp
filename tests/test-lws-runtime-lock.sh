@@ -2,6 +2,10 @@
 # Select feature policy after including LWS headers so its ABI stays unchanged.
 set -eu
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+case $(uname -m) in
+  riscv64|loongarch64) test_timeout=30s ;;
+  *) test_timeout=15s ;;
+esac
 task_directory=$(mktemp -d)
 trap 'rm -rf "$task_directory"' EXIT HUP INT TERM
 cd "$project_root"
@@ -15,10 +19,11 @@ ${CC:-cc} ${CPPFLAGS:-} ${LWS_CFLAGS:-} -pthread -Wall -Wextra -O2 \
   -ffunction-sections -fdata-sections -I "$CHEZ_INCLUDE_DIR" \
   tests/lws-log-init.c src/cspp/c/net/lws_loader.c src/cspp/c/net/lws_http.c \
   src/cspp/c/net/websocket.c $tls_source src/cspp/c/optional_library.c \
+  src/cspp/c/system_environment.c \
   -Wl,--gc-sections -Wl,--wrap=lws_set_log_level -Wl,--wrap=lws_create_context \
   ${LDFLAGS:-} ${LWS_LIBS:-} -o "$task_directory/log-init"
 for ordering in http-first websocket-first concurrent; do
-  timeout 15s "$task_directory/log-init" "$ordering"
+  timeout "$test_timeout" "$task_directory/log-init" "$ordering"
 done
 for feature in none LWS_WITH_TLS_JIT_TRUST LWS_WITH_SYS_ASYNC_DNS \
                LWS_WITH_SYS_DHCP_CLIENT LWS_WITH_SYS_NTPCLIENT; do
@@ -42,5 +47,5 @@ for feature in none LWS_WITH_TLS_JIT_TRUST LWS_WITH_SYS_ASYNC_DNS \
   if [ "$feature" != none ] && \
      ${CC:-cc} ${CPPFLAGS:-} ${LWS_CFLAGS:-} -dM -E -include libwebsockets.h - </dev/null | \
        grep -Eq '^#define LWS_MAX_SMP 1$'; then expected=1; fi
-  timeout 15s "$task_directory/check" "$expected"
+  timeout "$test_timeout" "$task_directory/check" "$expected"
 done

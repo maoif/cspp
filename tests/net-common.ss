@@ -30,125 +30,6 @@
       (bytevector-copy! bv start out 0 (- stop start))
       out)))
 
-(define start-echo-server
-  (lambda (handler)
-    (let ([server (open-socket 'inet 'stream)])
-      (socket-set-option! server 'reuse-address #t)
-      (socket-bind! server (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! server 8)
-      (let ([port (socket-address-port (socket-local-address server))])
-        (values server
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept server)])
-                     (handler client peer)
-                     (close-socket client)
-                     (close-socket server)))))))))
-
-(define start-tls-echo-server
-  (lambda ()
-    (let ([server (open-socket 'inet 'stream)]
-          [ctx (make-tls-context 'server)]
-          [cert-path "/tmp/cspp-net-test-cert.pem"]
-          [key-path "/tmp/cspp-net-test-key.pem"])
-      (write-bytevector-file cert-path tls-test-certificate)
-      (write-bytevector-file key-path tls-test-private-key)
-      (tls-context-load-cert! ctx cert-path)
-      (tls-context-load-private-key! ctx key-path)
-      (socket-set-option! server 'reuse-address #t)
-      (socket-bind! server (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! server 8)
-      (let ([port (socket-address-port (socket-local-address server))])
-        (values server
-                ctx
-                port
-                (fork-thread
-                 (lambda ()
-                   (let-values ([(client peer) (socket-accept server)])
-                     (guard (c [else #f])
-                       (let ([session (tls-accept ctx client)])
-                         (let ([payload (tls-read session 32)])
-                           (when (bytevector? payload)
-                             (tls-write-all session payload)))
-                         (guard (c [else #f])
-                           (tls-shutdown! session))
-                         (close-tls-session session)))
-                     (close-socket client)
-                     (close-socket server)
-                     (close-tls-context ctx)))))))))
-
-(define start-tls-sni-echo-server
-  (lambda ()
-    (let ([server (open-socket 'inet 'stream)]
-          [default-ctx (make-tls-context 'server)]
-          [selected-ctx (make-tls-context 'server)]
-          [selected-name #f])
-      (write-bytevector-file "/tmp/cspp-net-test-cert.pem" tls-test-certificate)
-      (write-bytevector-file "/tmp/cspp-net-test-key.pem" tls-test-private-key)
-      (write-bytevector-file "/tmp/cspp-net-test-san-cert.pem" tls-test-san-certificate)
-      (write-bytevector-file "/tmp/cspp-net-test-san-key.pem" tls-test-san-private-key)
-      (tls-context-load-cert! default-ctx "/tmp/cspp-net-test-cert.pem")
-      (tls-context-load-private-key! default-ctx "/tmp/cspp-net-test-key.pem")
-      (tls-context-load-cert! selected-ctx "/tmp/cspp-net-test-san-cert.pem")
-      (tls-context-load-private-key! selected-ctx "/tmp/cspp-net-test-san-key.pem")
-      (tls-context-sni-selector-set!
-       default-ctx
-       (lambda (server-name)
-         (set! selected-name server-name)
-         (and (string=? server-name "localhost") selected-ctx)))
-      (socket-set-option! server 'reuse-address #t)
-      (socket-bind! server (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! server 8)
-      (let ([port (socket-address-port (socket-local-address server))])
-        (values
-         server
-         port
-         (fork-thread
-          (lambda ()
-            (let-values ([(client peer) (socket-accept server)])
-              (guard (c [else #f])
-                (let ([session (tls-accept default-ctx client 3000)])
-                  (let ([payload (tls-read session 32 3000)])
-                    (when (bytevector? payload)
-                      (tls-write-all session payload)))
-                  (close-tls-session session)))
-              (close-socket client)
-              (close-socket server)
-              (close-tls-context selected-ctx)
-              (close-tls-context default-ctx))))
-         (lambda () selected-name))))))
-
-(define start-tls-resumption-server
-  (lambda ()
-    (let ([server (open-socket 'inet 'stream)]
-          [ctx (make-tls-context 'server)])
-      (write-bytevector-file "/tmp/cspp-net-test-cert.pem" tls-test-certificate)
-      (write-bytevector-file "/tmp/cspp-net-test-key.pem" tls-test-private-key)
-      (tls-context-load-cert! ctx "/tmp/cspp-net-test-cert.pem")
-      (tls-context-load-private-key! ctx "/tmp/cspp-net-test-key.pem")
-      (socket-set-option! server 'reuse-address #t)
-      (socket-bind! server (make-socket-address 'inet "127.0.0.1" 0))
-      (socket-listen! server 8)
-      (let ([port (socket-address-port (socket-local-address server))])
-        (values
-         server
-         port
-         (fork-thread
-          (lambda ()
-            (do ([i 0 (fx1+ i)])
-                ((fx= i 2))
-              (let-values ([(client peer) (socket-accept server)])
-                (guard (c [else #f])
-                  (let ([session (tls-accept ctx client 3000)])
-                    (let ([payload (tls-read session 32 3000)])
-                      (when (bytevector? payload)
-                        (tls-write-all session payload)))
-                    (close-tls-session session)))
-                (close-socket client)))
-            (close-socket server)
-            (close-tls-context ctx))))))))
-
 (define reserve-loopback-port
   (lambda ()
     (let ([sock (open-socket 'inet 'stream)])
@@ -161,16 +42,6 @@
 (define proc-fd-count
   (lambda ()
     (length (directory-list "/proc/self/fd"))))
-
-(define write-test-cert-files
-  (lambda ()
-    (write-bytevector-file "/tmp/cspp-net-test-cert.pem" tls-test-certificate)
-    (write-bytevector-file "/tmp/cspp-net-test-key.pem" tls-test-private-key)))
-
-(define write-test-san-cert-files
-  (lambda ()
-    (write-bytevector-file "/tmp/cspp-net-test-san-cert.pem" tls-test-san-certificate)
-    (write-bytevector-file "/tmp/cspp-net-test-san-key.pem" tls-test-san-private-key)))
 
 (define read-crlf-line
   (lambda (ip)
@@ -280,79 +151,15 @@
                       (fill (cdr rest) (+ i n))))))
             (loop (cons chunk parts) (+ total (bytevector-length chunk))))))))
 
-(define make-test-http-server-context
-  (lambda ()
-    (write-test-cert-files)
-    (let ([ctx (make-tls-context 'server)])
-      (tls-context-load-cert! ctx "/tmp/cspp-net-test-cert.pem")
-      (tls-context-load-private-key! ctx "/tmp/cspp-net-test-key.pem")
-      ctx)))
-
 (define make-test-http-verified-server-context
-  (lambda ()
-    (write-test-san-cert-files)
+  (lambda (files)
     (let ([ctx (make-tls-context 'server)])
-      (tls-context-load-cert! ctx "/tmp/cspp-net-test-san-cert.pem")
-      (tls-context-load-private-key! ctx "/tmp/cspp-net-test-san-key.pem")
-      ctx)))
-
-(define make-test-http-client-context
-  (lambda ()
-    (write-test-cert-files)
-    (let ([ctx (make-tls-context 'client)])
-      (tls-context-set-verify! ctx #f)
+      (load-tls-test-key-pair! ctx files)
       ctx)))
 
 (define make-test-http-verified-client-context
-  (lambda ()
-    (write-test-san-cert-files)
+  (lambda (certificate)
     (let ([ctx (make-tls-context 'client)])
-      (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-san-cert.pem")
+      (tls-context-load-ca-file! ctx certificate)
       (tls-context-set-verify! ctx #t)
       ctx)))
-
-(define make-test-http-cn-verified-client-context
-  (lambda ()
-    (write-test-cert-files)
-    (let ([ctx (make-tls-context 'client)])
-      (tls-context-load-ca-file! ctx "/tmp/cspp-net-test-cert.pem")
-      (tls-context-set-verify! ctx #t)
-      ctx)))
-
-(define start-http-connection-server
-  (case-lambda
-    [(handler)
-     (start-http-connection-server handler #f)]
-    [(handler tls-ctx)
-     (let* ([port (reserve-loopback-port)]
-            [server (http-listen "127.0.0.1" port tls-ctx)])
-       (values server
-               port
-               (fork-thread
-                (lambda ()
-                  (guard (c [else #f])
-                    (let ([conn (http-accept server)])
-                      (dynamic-wind
-                        void
-                        (lambda () (handler conn))
-                        (lambda ()
-                          (http-connection-close conn)
-                          (http-server-close server)))))))))]))
-
-(define start-http-dispatch-server
-  (case-lambda
-    [(setup)
-     (start-http-dispatch-server setup #f)]
-    [(setup tls-ctx)
-     (let* ([port (reserve-loopback-port)]
-            [server (http-listen "127.0.0.1" port tls-ctx)])
-       (setup server)
-       (values server
-               port
-               (fork-thread
-                (lambda ()
-                  (guard (c [else #f])
-                    (dynamic-wind
-                      void
-                      (lambda () (http-serve server))
-                      (lambda () (http-server-close server))))))))]))

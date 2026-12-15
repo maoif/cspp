@@ -76,31 +76,19 @@
           #t]
          [else (loop (+ i 1))])))))
 
+(define-mat-fixture sparse-byte-file clause
+  (lambda (fixture size)
+    (let ([path (path-build (mat-fixture-directory fixture) "input")])
+      (call-with-port (open-file-output-port path)
+        (lambda (port)
+          (set-port-position! port (fx- size 1))
+          (put-u8 port 0)))
+      path)))
+
 (define with-sparse-byte-file
-  (lambda (size proc)
-    (let ([path (format "crypto-sparse-~a-~a.tmp"
-                        (random 9999)
-                        (time-nanosecond (current-time)))])
-      (dynamic-wind
-        (lambda ()
-          (when (file-exists? path)
-            (delete-file path))
-          (let ([p (open-file-output-port path
-                                          (file-options replace)
-                                          (buffer-mode block)
-                                          #f)])
-            (dynamic-wind
-              void
-              (lambda ()
-                (set-port-position! p (fx- size 1))
-                (put-u8 p 0))
-              (lambda ()
-                (close-port p)))))
-        (lambda ()
-          (proc path))
-        (lambda ()
-          (when (file-exists? path)
-            (delete-file path)))))))
+  (lambda (size procedure)
+    (mat-with-fixtures ([path (sparse-byte-file size)])
+      (procedure path))))
 
 (mat crypto-encoding
      (equal? "000102ff" (bytevector->hex (bytevector 0 1 2 255)))

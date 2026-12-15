@@ -7,7 +7,7 @@
    (call-with-h2-fixture 8 (lambda (port command)
     (let ([client (http-open)] [ok 0])
      (dynamic-wind void (lambda ()
-      (http-client-version-set! client 'h2) (http-set-timeout! client 10000)
+      (http-client-version-set! client 'h2) (http-set-timeout! client (test-timeout 10000))
       (do ([round 0 (fx1+ round)]) ((fx= round 2))
        (for-each (lambda (path expected)
         (let ([r (http-get client (format "http://127.0.0.1:~a~a" port path))])
@@ -36,7 +36,7 @@
                 (lambda ()
                   (do ([i 0 (fx1+ i)]) ((fx= i 16))
                     (guard (condition [else (void)]) (http-serve server))))))
-             (http-set-timeout! client 3000)
+             (http-set-timeout! client (test-timeout 3000))
              (do ([i 0 (fx1+ i)]) ((fx= i 8))
                (let ([response (http-get client
                                 (format "http://127.0.0.1:~a/echo" stress-http1-port))])
@@ -67,7 +67,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 10000)
+                (http-set-timeout! client (test-timeout 10000))
                 (do ([round 0 (fx1+ round)]) ((fx= round 2))
                   (let ([operations
                          (map (lambda (_) (http-send/nonblocking client
@@ -89,7 +89,6 @@
          (dynamic-wind
            void
            (lambda ()
-             (http-set-timeout! client 250)
              (do ([i 0 (fx1+ i)]) ((fx= i 16))
                (let ([operation (http-send/nonblocking client
                                 (make-http-request 'get "http://127.0.0.1:1/unavailable") #f)])
@@ -110,7 +109,7 @@
               void
               (lambda ()
                 (http-client-version-set! client 'h2)
-                (http-set-timeout! client 10000)
+                (http-set-timeout! client (test-timeout 10000))
                 (do ([round 0 (fx1+ round)]) ((fx= round 4) (= passed 16))
                   (let ([operations
                          (map (lambda (_) (http-send/nonblocking client

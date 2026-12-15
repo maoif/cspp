@@ -1,9 +1,9 @@
 """Check the rich showcases' automatic sizing and redirected color policy."""
+import runpy
 from concurrent.futures import ThreadPoolExecutor
 import errno
 import os
 from pathlib import Path
-import platform
 import pty
 import re
 import selectors
@@ -16,8 +16,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# RISC-V CI needs twice the x86 watchdog budget.
-TIMEOUT_SCALE = 2 if platform.machine() == "riscv64" else 1
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent.parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 spec = spec_from_file_location("rich_terminal", Path(__file__).with_name("rich-terminal.py"))
 terminal = module_from_spec(spec)
 spec.loader.exec_module(terminal)

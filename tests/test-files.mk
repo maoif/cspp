@@ -6,7 +6,7 @@ NET_TESTS := net-operation.ss net-transfer.ss net-core.ss net-http-contract.ss n
              net-ssh.ss net-sftp.ss \
              net-scp.ss net-websocket.ss net-grpc.ss net-examples.ss
 
-SRCS_TEST := library-imports.ss test.ss examples.ss benchmarks.ss record.ss datatype.ss match.ss for.ss control.ss utils.ss system.ss system-user.ss system-filesystem.ss system-signal.ss system-process.ss system-runtime-suite.ss iter.ss transducer.ss file.ss path.ss glob.ss navigator.ss \
+SRCS_TEST := library-imports.ss test.ss mat-fixtures.ss examples.ss benchmarks.ss record.ss datatype.ss match.ss for.ss control.ss utils.ss system.ss system-user.ss system-filesystem.ss system-signal.ss system-process.ss system-runtime-suite.ss iter.ss transducer.ss file.ss path.ss glob.ss navigator.ss \
              list.ss string.ss regex.ss vector.ss array.ss dlist.ss stack.ss queue.ss heap.ss \
              hashset.ss treemap.ss treeset.ss rbtree-specialized.ss \
              bittree.ss bitvec.ss dset.ss \
@@ -24,5 +24,12 @@ SRCS_TEST := library-imports.ss test.ss examples.ss benchmarks.ss record.ss data
 SRCS_NON_NET_TEST := $(filter-out net-%.ss,$(SRCS_TEST))
 
 # These workloads are intentionally opt-in because they consume all scheduler
-# worker threads for several seconds. Run one with `make test fiber-stress.ss`.
+# worker threads for several seconds. Run one with `make test TEST_FILES=fiber-stress.ss`.
 STRESS_TESTS := fiber-stress.ss
+
+ifneq ($(filter test test-all,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),)
+INVALID_TEST_FILES := $(filter-out $(SRCS_TEST) $(STRESS_TESTS),$(TEST_FILES))
+ifneq ($(strip $(INVALID_TEST_FILES)),)
+$(error unsupported test file(s): $(INVALID_TEST_FILES))
+endif
+endif

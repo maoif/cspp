@@ -1,15 +1,14 @@
 #!/usr/bin/env -S python3 -I
 """Exercise digest failure paths that need isolated native state or a timeout."""
+import runpy
 import os
 from pathlib import Path
-import platform
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# RISC-V CI needs twice the x86 watchdog budget.
-TIMEOUT_SCALE = 2 if platform.machine() == "riscv64" else 1
+TIMEOUT_SCALE = runpy.run_path(str(Path(__file__).resolve().parent / "test-timeout.py"))["TIMEOUT_SCALE"]
 
 
 def run_script(path, *arguments, env=None):

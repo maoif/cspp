@@ -33,13 +33,16 @@
           (for-each (lambda (bytevector) (put-bytevector port bytevector)) bytevectors)
           (bytes))))))
 
+(define-mat-fixture parser-file clause
+  (lambda (fixture bytes)
+    (let ([path (path-build (mat-fixture-directory fixture) "input")])
+      (write-u8vec path bytes)
+      path)))
+
 (define with-parser-file
   (lambda (bytes procedure)
-    (let ([path (format "parser-fixture-~a.tmp" (random 999999999))])
-      (dynamic-wind
-        (lambda () (write-u8vec path bytes))
-        (lambda () (procedure path))
-        (lambda () (when (file-exists? path) (delete-file path)))))))
+    (mat-with-fixtures ([path (parser-file bytes)])
+      (procedure path))))
 
 (define encode-wasm-u32
   (lambda (value)
