@@ -22,7 +22,7 @@
 #include "lws_http.h"
 
 #include "lws_loader.h"
-#include "../openssl_loader.h"
+#include "../crypto/openssl_loader.h"
 
 #include <errno.h>
 #include <fcntl.h>

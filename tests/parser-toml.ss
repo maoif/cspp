@@ -4,8 +4,8 @@
         (cspp system process)
         (cspp format toml))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (define toml-root
   (lambda (text)
@@ -344,4 +344,4 @@
         "x=1\nx=2")
       '(7 7 9 11 8 14 4) '(0 0 0 2 0 0 1) '(7 7 9 1 8 14 0)))
 
-(include "parser-toml-regressions.ss")
+(include "parser/fixtures/parser-toml-regressions.ss")

@@ -95,13 +95,13 @@ _OPTIONAL_GRPC_SOURCES := src/cspp/c/net/grpc.c
 _OPTIONAL_IDN2_SOURCES := src/cspp/c/net/idna.c
 _OPTIONAL_LIBSSH_SOURCES := src/cspp/c/net/ssh.c
 _OPTIONAL_WEBSOCKETS_SOURCES := src/cspp/c/net/lws_http.c src/cspp/c/net/websocket.c
-_OPTIONAL_ZLIB_SOURCES := src/cspp/c/zlib_loader.c
-_OPTIONAL_OPENSSL_SOURCES := src/cspp/c/crypto.c src/cspp/c/net/tls.c
-_OPTIONAL_UUID_SOURCES := src/cspp/c/uuid.c
-_OPTIONAL_XXHASH_SOURCES := src/cspp/c/hash.c
+_OPTIONAL_ZLIB_SOURCES := src/cspp/c/zlib/zlib_loader.c
+_OPTIONAL_OPENSSL_SOURCES := src/cspp/c/crypto/crypto.c src/cspp/c/net/tls.c
+_OPTIONAL_UUID_SOURCES := src/cspp/c/uuid/uuid.c
+_OPTIONAL_XXHASH_SOURCES := src/cspp/c/hash/hash.c
 # The BLAKE3 digest backend guards enabled and disabled bodies independently.
 _OPTIONAL_BLAKE3_SOURCES :=
-_OPTIONAL_ZLIB_FALLBACKS := src/cspp/c/zlib_unavailable.c
+_OPTIONAL_ZLIB_FALLBACKS := src/cspp/c/zlib/zlib_unavailable.c
 $(foreach name,$(OPTIONAL_DEPENDENCY_NAMES),\
   $(if $(filter 0,$(RESOLVED_WITH_$(name))),\
     $(eval SRCS_C := $(filter-out $(_OPTIONAL_$(name)_SOURCES),$(SRCS_C)) \

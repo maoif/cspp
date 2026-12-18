@@ -1,6 +1,6 @@
 #include "../build-config.h"
-#include "../common.h"
-#include "../openssl_loader.h"
+#include "../common/common.h"
+#include "../crypto/openssl_loader.h"
 
 #if CSPP_WITH_OPENSSL
 #include <openssl/bio.h>

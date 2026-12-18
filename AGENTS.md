@@ -97,7 +97,8 @@ When a new lib is finished under `src/cspp/`, add an import entry
 in `src/cspp.ss` so it can be automatically compiled when compiling
 `src/cspp.ss`.
 
-C code should be put under `src/cspp/c/`.
+Put production C code under `src/cspp/c/<component>/`.
+Put C and Scheme test fixtures under `tests/<component>/fixtures/`.
 
 In project root directory, **always** run `make clean && make` to build project.
 Run `make run` to enter the CSPP REPL, or alternatively,
@@ -108,16 +109,17 @@ By default, `make` is equal to `make release`.
 
 ## Run test code
 
-Run `make test` from the root or `tests/` to run all suites. Use
-`make test TEST_FILES='vector.ss list.ss'` to select suites. Only registered
-test suites are accepted. Give Make at most one target per invocation.
+Run `make test` from the root or `tests/` to run the default suites. Use
+`make test vector.ss list.ss` to select suites in order and `make list-tests`
+to see the registered suites. Give Make at most one command target per invocation.
 
 Each testcase in `mat` form must return either `#t` to indicate success or
 `#f` to indicate failure.
 
-If there are no errors, both stderr and stdout should be empty.
-If there's any output, there's error and you should parse the error
-message and fix the bugs. `Expect error` is OK.
+Both test modes print `testing <suite>.ss` when a suite starts. Quiet tests also print
+`compiling <suite>.ss` when a suite is compiled and replay diagnostics for failures.
+Use `make test-verbose` to see completion markers and full suite output,
+including expected error messages.
 
 In case of `make coverage`, a coverage report is printed after test run. 
 

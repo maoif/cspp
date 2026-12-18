@@ -6,7 +6,7 @@
         (prefix (cspp format wasm validate) wasm:)
         (only (cspp format wasm opcodes) wasm-opcode-by-binary wasm-opcode-mnemonic))
 
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (mat parser-json5-csv-regressions
 

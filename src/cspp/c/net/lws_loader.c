@@ -1,5 +1,5 @@
 #include "lws_loader.h"
-#include "../common.h"
+#include "../common/common.h"
 #include "../build-config.h"
 #if CSPP_WITH_WEBSOCKETS
 #include <libwebsockets.h>

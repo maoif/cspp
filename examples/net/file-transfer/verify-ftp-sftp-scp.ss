@@ -8,9 +8,9 @@
 
 
 (load "mat.sls")
-(load "net-common.ss")
-(load "net-ftp-common.ss")
-(load "net-ssh-common.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-ftp-common.ss")
+(load "net/fixtures/net-ssh-common.ss")
 (load "../examples/net/interactive-transfer-common.ss")
 (load "../examples/net/ftp-client-common.ss")
 (load "../examples/net/sftp-client-common.ss")

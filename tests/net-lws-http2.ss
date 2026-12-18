@@ -5,8 +5,8 @@
         (cspp net private lws-ffi)
         (cspp net private http))
 
-(load "net-common.ss")
-(load "net-tls-fixture.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-tls-fixture.ss")
 
 ;; TLS fixture coverage is opt-in because LWS builds differ in client trust/SNI behavior.
 (define run-live-h2-tls-tests?
@@ -16,7 +16,7 @@
            (lws-capability? (vector-ref status 1) lws-cap-http2)
            (lws-capability? (vector-ref status 1) lws-cap-tls)))))
 
-(load "net-lws-fixture.ss")
+(load "net/fixtures/net-lws-fixture.ss")
 
 (define make-h2-tls-test-request
   (lambda (path port)

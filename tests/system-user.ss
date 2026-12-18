@@ -95,9 +95,9 @@
 (mat system-user-concurrent-lookups
   ;; Error case: simultaneous NSS lookups must not mix names and numeric identities.
   (= 0 (system (format "timeout ~a ~a" (test-timeout 15)
-                 (if (file-exists? "system-user-thread.ss")
-                     "../cspp --script=system-user-thread.ss"
-                     "./cspp --script=tests/system-user-thread.ss")))))
+                 (if (file-exists? "system/fixtures/system-user-thread.ss")
+                     "../cspp --script=system/fixtures/system-user-thread.ss"
+                     "./cspp --script=tests/system/fixtures/system-user-thread.ss")))))
 
 (mat system-user-id-validation
   ;; Error case: inexact or out-of-range IDs must not reach a narrowing foreign call.

@@ -2,8 +2,8 @@
         (cspp path)
         (cspp net))
 
-(load "net-common.ss")
-(load "net-tls-fixture.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-tls-fixture.ss")
 
 (mat net-lws-server-source-primary-failure
      ;; Error case: a length failure must survive a second exception from source cleanup.
