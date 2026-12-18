@@ -476,9 +476,8 @@ Focused verification:
 
 ```bash
 cd tests
-make test TEST_FILES=cli.ss
+make test cli.ss
 ```
 
-When running through the Makefile, normal successful tests should not emit
-stdout/stderr from the Scheme code. The Makefile itself prints compile and run
-progress lines.
+`make test cli.ss` prints the suite name and any failure diagnostics.
+Use `make test-verbose cli.ss` to see output from successful runs as well.

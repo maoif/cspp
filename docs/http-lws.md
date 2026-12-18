@@ -46,8 +46,7 @@ Run the focused tests from the project root after a clean build:
 ```sh
 timeout 300s sh -c 'make clean && make'
 timeout 60s make -C tests test \
-  TEST_FILES='net-http.ss net-http-contract.ss net-lws-reactor.ss net-lws-http2.ss net-lws-server.ss net-http-fiber.ss'
+  net-http.ss net-http-contract.ss net-lws-reactor.ss net-lws-http2.ss net-lws-server.ss net-http-fiber.ss
 ```
 
-The makefile prints build and suite labels. Successful MAT `.stdout` and `.stderr` files are empty.
-Run test commands serially because the harness removes these output files at startup.
+The test runner prints each suite name as it starts and replays diagnostics for failures.

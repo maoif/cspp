@@ -1,21 +1,26 @@
 .DEFAULT_GOAL := all
 
-include tests/test-fixtures.mk
+OTHER_MAKE_TARGETS := all cspp cspp.exe release debug coverage prepare-build bundled-chez \
+                      print-build-options print-library-version run protobuf-generate installdeps \
+                      check-install-prefix install-bundled-chez install package clean-all dump \
+                      libcspp.so cspp.lib src/cspp/c/build-config.h
 include tests/test-files.mk
+include tests/test-fixtures.mk
 
 NATIVE_OPTIONS_FILE := .cspp-native-options.mk
-ROOT_GOAL := $(or $(MAKECMDGOALS),all)
 READ_ONLY_ROOT_GOALS := dump print-build-options check-install-prefix
 
-ifeq ($(or $(filter 1,$(TEST_FIXTURES_LOCKED)),$(filter $(READ_ONLY_ROOT_GOALS),$(ROOT_GOAL))),)
-.PHONY: $(ROOT_GOAL)
-$(ROOT_GOAL):
+ifeq ($(REQUESTED_GOAL),list-tests)
+# The shared listing recipe needs no build settings or fixture lock.
+else ifeq ($(or $(filter 1,$(TEST_FIXTURES_LOCKED)),$(filter $(READ_ONLY_ROOT_GOALS),$(REQUESTED_GOAL))),)
+.PHONY: $(REQUESTED_GOAL)
+$(REQUESTED_GOAL):
 	+@$(lock-test-fixtures); \
-	$(call run-locked-goal,$@)
-else ifneq ($(filter test test-non-net,$(ROOT_GOAL)),)
-.PHONY: test test-non-net
-test test-non-net:
-	@$(MAKE) --no-print-directory -C tests $@
+	$(run-locked-goals)
+else ifneq ($(filter $(TEST_TARGETS),$(REQUESTED_GOAL)),)
+.PHONY: $(TEST_TARGETS)
+$(TEST_TARGETS):
+	@$(MAKE) --no-print-directory -C tests -- $@ $(SELECTED_TESTS)
 else
 
 CSPP_BUILD_SCRIPT_SIGNATURE := $(shell cksum tools/build-library.ss tools/compiler-options.ss tools/print-library-version.ss)
@@ -42,7 +47,7 @@ PACKAGE_DIR ?= $(CURDIR)/dist
 PACKAGE_COMMIT ?= $(shell git rev-parse HEAD)
 
 SRCS_CSPP := $(shell find src/cspp/   -type f -name '*.ss')
-SRCS_C      := $(shell find src/cspp/c/ -type f -name '*.c' ! -name '*_fixture.c' ! -name '*_unavailable.c')
+SRCS_C     := $(filter-out %_unavailable.c,$(wildcard src/cspp/c/*/*.c))
 
 ifeq ($(origin CC),default)
 CC := gcc
@@ -149,7 +154,9 @@ protobuf-generate: cspp
 	        --cspp_out=tests/generated --proto_path=tests/data \
 	        tests/data/file-transfer.proto tests/data/codegen-features.proto
 
-libcspp.so: ${SRCS_C} src/cspp/c/build-config.h $(CHEZ_TOOLCHAIN_SIGNATURE) | prepare-build
+HDRS_C := $(wildcard src/cspp/c/*/*.h)
+
+libcspp.so: $(SRCS_C) $(HDRS_C) src/cspp/c/build-config.h $(CHEZ_TOOLCHAIN_SIGNATURE) | prepare-build
 	$(CC) $(CPPFLAGS) -I$(CHEZ_INCLUDE_DIR) $(CFLAGS) $(OPTIONAL_CFLAGS) \
 	  -include src/cspp/c/build-config.h \
 	  -shared $(LDFLAGS) -o $@ $(SRCS_C) $(LDLIBS) $(OPTIONAL_LIBS)

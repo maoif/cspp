@@ -5,8 +5,8 @@
         (cspp format elf)
         (cspp format elf types))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (mat parser-elf-record-writers
 
@@ -684,7 +684,7 @@
 
      )
 
-(include "parser-elf-regressions.ss")
+(include "parser/fixtures/parser-elf-regressions.ss")
 
 (mat elf-standard-dynamic-tag-names
 

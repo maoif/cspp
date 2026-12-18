@@ -2,8 +2,8 @@
         (cspp file)
         (cspp net))
 
-(load "net-common.ss")
-(load "net-ssh-common.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-ssh-common.ss")
 
 (define sftp-net-error-timeout?
   (lambda (thunk)

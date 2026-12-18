@@ -21,8 +21,8 @@
  */
 
 #include "../build-config.h"
-#include "../common.h"
-#include "../optional_library.h"
+#include "../common/common.h"
+#include "../common/optional_library.h"
 #include "lws_loader.h"
 
 #if CSPP_WITH_WEBSOCKETS

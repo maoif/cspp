@@ -259,7 +259,7 @@
           (lambda (root)
             (let ([result
                    (process-capture "unshare" "--map-root-user" "--mount"
-                                    "../cspp" "--script=file-bind-process.ss"
+                                    "../cspp" "--script=file/fixtures/file-bind-process.ss"
                                     (path-build (current-directory) root)
                                     :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
               (and (process-exit-success? (process-result-status result))
@@ -1403,7 +1403,7 @@
                 (let ([result
                        (process-capture "unshare" "--map-root-user" "--map-auto"
                                         "--setgroups" "allow" "--keep-caps"
-                                        "../cspp" "--script=file-mode-process.ss"
+                                        "../cspp" "--script=file/fixtures/file-mode-process.ss"
                                         (path-build (current-directory) root)
                                         :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
                   (and (process-exit-success? (process-result-status result))
@@ -3412,7 +3412,7 @@
            (write-string (path-build root "source/file.txt") "contents"))
          (lambda ()
            (let ([result
-                  (process-capture "../cspp" "--script=file-copytree-process.ss"
+                  (process-capture "../cspp" "--script=file/fixtures/file-copytree-process.ss"
                                    (string-append (path-build root "source") "/")
                                    (path-build root "destination")
                                    :timeout (begin (test-timeout 5000)) :stdout capture :stderr capture)])
@@ -4158,7 +4158,7 @@
      (guard (failure [else #f])
        ($with-fs-fixture
         (lambda (root)
-          (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
+          (let ([result (process-capture "../cspp" "--script=file/fixtures/fswatcher-blocking-process.ss"
                          (string-append root) "zero-timeout" :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
                  (string=? "" (process-result-stdout result))
@@ -4221,7 +4221,7 @@
      (guard (failure [else #f])
        ($with-fs-fixture
         (lambda (root)
-          (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
+          (let ([result (process-capture "../cspp" "--script=file/fixtures/fswatcher-blocking-process.ss"
                          (string-append root) "finite-timeout"
                          :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
@@ -4233,7 +4233,7 @@
      (guard (failure [else #f])
        ($with-fs-fixture
         (lambda (root)
-          (let ([result (process-capture "../cspp" "--script=fswatcher-blocking-process.ss"
+          (let ([result (process-capture "../cspp" "--script=file/fixtures/fswatcher-blocking-process.ss"
                          (string-append root) :timeout (begin (test-timeout 30000)) :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
                  (string=? "" (process-result-stdout result))

@@ -166,16 +166,16 @@
 (mat process-port-setup-failures
 
      ;; Error case: injected port-construction and close failures must complete cleanup.
-     (= 0 (system (if (file-exists? "system-process-cleanup-probe.ss")
-                      "../cspp --script=system-process-cleanup-probe.ss"
-                      "./cspp --script=tests/system-process-cleanup-probe.ss"))))
+     (= 0 (system (if (file-exists? "system/fixtures/system-process-cleanup-probe.ss")
+                      "../cspp --script=system/fixtures/system-process-cleanup-probe.ss"
+                      "./cspp --script=tests/system/fixtures/system-process-cleanup-probe.ss"))))
 
 (mat process-handoff-continuation-exits
 
      ;; Error case: continuation escapes after native transfer must close ports and reap children.
-     (= 0 (system (if (file-exists? "system-process-handoff.ss")
-                      "../cspp --script=system-process-handoff.ss"
-                      "./cspp --script=tests/system-process-handoff.ss"))))
+     (= 0 (system (if (file-exists? "system/fixtures/system-process-handoff.ss")
+                      "../cspp --script=system/fixtures/system-process-handoff.ss"
+                      "./cspp --script=tests/system/fixtures/system-process-handoff.ss"))))
 
 (mat process-run-discarded-captures
 
@@ -704,9 +704,9 @@
 (mat process-pipe-processes
 
      ;; Error case: a live pipeline must inherit final stdout, unlike a status-only pipeline.
-     (let* ([root (if (file-exists? "system-live-pipeline-stdout.ss") ".." ".")]
+     (let* ([root (if (file-exists? "system/fixtures/system-live-pipeline-stdout.ss") ".." ".")]
             [path (format "/tmp/cspp-live-pipeline-stdout-~a" (getpid))]
-            [command (format "~a/cspp --script=~a/tests/system-live-pipeline-stdout.ss > ~a"
+            [command (format "~a/cspp --script=~a/tests/system/fixtures/system-live-pipeline-stdout.ss > ~a"
                              root root path)])
        (dynamic-wind
          (lambda () (void))
@@ -756,15 +756,15 @@
 (mat process-native-cleanup-interrupts
 
      ;; Error case: final native disposal must survive exceptions and continuation escapes.
-     (= 0 (system (if (file-exists? "system-native-cleanup.ss")
-                      "../cspp --script=system-native-cleanup.ss"
-                      "./cspp --script=tests/system-native-cleanup.ss"))))
+     (= 0 (system (if (file-exists? "system/fixtures/system-native-cleanup.ss")
+                      "../cspp --script=system/fixtures/system-native-cleanup.ss"
+                      "./cspp --script=tests/system/fixtures/system-native-cleanup.ss"))))
 
 (mat process-mutex-interrupts
 
      ;; Error case: an interrupted process operation must not block subsequent readers forever.
-     (let* ([root (if (file-exists? "system-process-mutex.ss") ".." ".")]
+     (let* ([root (if (file-exists? "system/fixtures/system-process-mutex.ss") ".." ".")]
             [launcher (string-append root "/cspp")]
-            [script (string-append "--script=" root "/tests/system-process-mutex.ss")])
+            [script (string-append "--script=" root "/tests/system/fixtures/system-process-mutex.ss")])
        (process-exit-success?
          (process-run (begin launcher) (begin script) :timeout (begin (test-timeout 20000))))))

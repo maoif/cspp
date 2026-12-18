@@ -319,7 +319,7 @@
 
 (define-mat-fixture crypto-memory-library file
   (lambda (fixture)
-    (mat-fixture-compile-c fixture "../src/cspp/c/crypto_memory_fixture.c"
+    (mat-fixture-compile-c fixture "crypto/fixtures/crypto_memory_fixture.c"
                            "crypto-memory-fixture.so" #t 'openssl '())))
 
 (mat crypto-envelope-native-ownership

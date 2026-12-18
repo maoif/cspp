@@ -4,8 +4,8 @@
         (cspp system)
         (cspp format csv))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (define csv-fields
   (lambda (document)
@@ -112,4 +112,4 @@
 
      )
 
-(include "parser-csv-regressions.ss")
+(include "parser/fixtures/parser-csv-regressions.ss")

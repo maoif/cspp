@@ -163,7 +163,7 @@ resets stay outside measured regions; no cross-profile specialization ratios are
 
 ## Local Verification
 
-After `make clean && make`, `make -C tests test TEST_FILES='examples.ss net-examples.ss benchmarks.ss'`
+After `make clean && make`, `make -C tests test examples.ss net-examples.ss benchmarks.ss`
 runs parser/data/container/crypto/benchmark examples, both CLI help forms, and local HTTP/SSH
 fixtures. Network fixtures require curl with HTTP/2, OpenSSL tools, and OpenSSH tools. These
 checks use temporary files, host keys, certificates, loopback listeners, and bounded subprocesses.

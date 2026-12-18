@@ -1,4 +1,4 @@
-#include "unavailable.h"
+#include "../common/unavailable.h"
 
 ptr cspp_net_ssh_open(const char *host, int port, const char *user, int timeout_ms,
                         int hostkey_policy) {

@@ -2067,7 +2067,7 @@
            (= 0 (system "bash -c 'ulimit -f 0'")))
       (= 0 (system
              (string-append "bash -c 'ulimit -f 0; trap \"\" XFSZ; "
-                            "exec ../cspp --script=test-benchmark-close-error-process.ss'")))
+                            "exec ../cspp --script=mat/fixtures/test-benchmark-close-error-process.ss'")))
       #t))
 
 (mat test-run-files-validates-output-before-loading

@@ -42,8 +42,8 @@
 
 (mat foundation-library-process
 
-     (= 0 (system "../scheme --script library-foundation-process.ss chez-first"))
+     (= 0 (system "../scheme --script library/fixtures/library-foundation-process.ss chez-first"))
 
-     (= 0 (system "../scheme --script library-foundation-process.ss utils-first"))
+     (= 0 (system "../scheme --script library/fixtures/library-foundation-process.ss utils-first"))
 
-     (= 0 (system "../scheme --script library-foundation-process.ss native-first")))
+     (= 0 (system "../scheme --script library/fixtures/library-foundation-process.ss native-first")))

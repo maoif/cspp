@@ -39,7 +39,7 @@ run_probe() {
     probe_mode=$1
     shift
     if ! "$fixture_project/.chezscheme-install/bin/scheme" --script \
-        "$fixture_project/tests/optional-linkage-probe.ss" \
+        "$fixture_project/tests/optional/fixtures/optional-linkage-probe.ss" \
         "$fixture_project/libcspp.so" "$fixture_project/cspp.lib" "$probe_mode" \
         "$fixture_project/tests" \
         > "$fixture_directory/probe.stdout" 2> "$fixture_directory/probe.stderr"; then
@@ -138,7 +138,7 @@ run_probe idn2
 
 # Running tests must retain the manual feature flags, including spaces and empty values.
 manual_signature=$(cat "$fixture_project/.cspp-build-options")
-if ! make -C "$fixture_project/tests" test TEST_FILES=optional-library.ss \
+if ! make -C "$fixture_project/tests" test optional-library.ss \
     > "$fixture_directory/manual-tests.log" 2>&1; then
     cat "$fixture_directory/manual-tests.log" >&2
     exit 1

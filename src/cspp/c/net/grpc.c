@@ -1,6 +1,6 @@
 #include "../build-config.h"
-#include "../common.h"
-#include "../optional_library.h"
+#include "../common/common.h"
+#include "../common/optional_library.h"
 
 #include <pthread.h>
 #include <errno.h>

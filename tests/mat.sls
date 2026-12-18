@@ -19,7 +19,7 @@
         (cspp file)
         (cspp system process))
 
-(load (if (file-exists? "test-timeout.ss") "test-timeout.ss" "tests/test-timeout.ss"))
+(load (if (file-exists? "mat/fixtures/test-timeout.ss") "mat/fixtures/test-timeout.ss" "tests/mat/fixtures/test-timeout.ss"))
 
 (eval-when (load eval)
   (define mat-requires-transform

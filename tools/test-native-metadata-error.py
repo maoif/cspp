@@ -12,11 +12,13 @@ DEPENDENCIES = 'CARES CURL GRPC IDN2 LIBSSH WEBSOCKETS ZLIB OPENSSL UUID XXHASH 
 def main():
     with tempfile.TemporaryDirectory(prefix='cspp-native-metadata-') as scratch:
         directory = Path(scratch)
+        common = directory / 'common'
+        common.mkdir()
         for filename in ['common.h', 'optional_library.h', 'optional_library_info.c']:
-            shutil.copy2(ROOT / 'src/cspp/c' / filename, directory / filename)
+            shutil.copy2(ROOT / 'src/cspp/c/common' / filename, common / filename)
         (directory / 'build-config.h').write_text('\n'.join(
             f'#define CSPP_WITH_{name} {int(name == "OPENSSL")}' for name in DEPENDENCIES) + '\n')
-        (directory / 'failed-helper.c').write_text('''#include "optional_library.h"
+        (directory / 'failed-helper.c').write_text('''#include "common/optional_library.h"
 static cspp_optional_library failed = CSPP_OPTIONAL_LIBRARY_INIT("openssl");
 const cspp_optional_library *cspp_openssl_library(void) {
   failed.state = -1;
@@ -30,7 +32,7 @@ const cspp_optional_library *cspp_openssl_library(void) {
         artifact = directory / 'metadata.so'
         compiled = subprocess.run(['cc', '-shared', '-fPIC', '-Wall', '-Wextra', '-Werror',
                                    f'-I{scheme_directory}', '-pthread',
-                                   str(directory / 'optional_library_info.c'),
+                                   str(common / 'optional_library_info.c'),
                                    str(directory / 'failed-helper.c'), '-o', str(artifact)],
                                   capture_output=True, text=True)
         assert compiled.returncode == 0 and not compiled.stdout and not compiled.stderr, compiled.stdout + compiled.stderr

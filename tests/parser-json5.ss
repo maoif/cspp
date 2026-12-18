@@ -4,8 +4,8 @@
         (cspp system)
         (cspp format json5))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (define json5-value
   (lambda (text)
@@ -210,4 +210,4 @@
 
      )
 
-(include "parser-json5-regressions.ss")
+(include "parser/fixtures/parser-json5-regressions.ss")
