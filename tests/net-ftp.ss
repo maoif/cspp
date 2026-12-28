@@ -2,9 +2,9 @@
         (cspp file)
         (cspp net))
 
-(load "net-common.ss")
-(load "net-socket-fixture.ss")
-(load "net-ftp-common.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-socket-fixture.ss")
+(load "net/fixtures/net-ftp-common.ss")
 
 (define-syntax with-ftp-test-transfer
   (syntax-rules ()
@@ -644,7 +644,7 @@
      (mat-with-fixtures ([root (ftp-startup-test-root)])
        (let-values ([(input output errors pid)
                      (open-process-ports
-                      (format "timeout ~as ../cspp --script=net-ftp-startup-process.ss ~a"
+                      (format "timeout ~as ../cspp --script=net/fixtures/net-ftp-startup-process.ss ~a"
                         (test-timeout 5)
                         (mat-shell-quote (path-build root "server")))
                       (buffer-mode block) (native-transcoder))])

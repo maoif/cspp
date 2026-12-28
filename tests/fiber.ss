@@ -1527,7 +1527,7 @@
       (lambda (case)
         (guard (failure [else #f])
           (let ([result
-                 (process-capture "../cspp" "--script=fiber-quantum-process.ss" "--"
+                 (process-capture "../cspp" "--script=fiber/fixtures/fiber-quantum-process.ss" "--"
                    (car case) :timeout (begin fiber-test-process-timeout)
                    :stdin null :stdout capture :stderr capture)])
             (and (process-exit-success? (process-result-status result))
@@ -1544,7 +1544,7 @@
       (lambda (mode)
         (guard (failure [else #f])
           (let ([result
-                 (process-capture "../cspp" "--script=fiber-inherited-timer-process.ss" "--"
+                 (process-capture "../cspp" "--script=fiber/fixtures/fiber-inherited-timer-process.ss" "--"
                    (begin mode) :timeout (begin fiber-test-process-timeout)
                    :stdin null :stdout capture :stderr null)])
             (and (process-exit-success? (process-result-status result))

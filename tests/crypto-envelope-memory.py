@@ -16,7 +16,7 @@ if '#define CSPP_WITH_OPENSSL 1' in (ROOT / 'src/cspp/c/build-config.h').read_te
     env = os.environ.copy()
     env['LIBCSPP'] = str(ROOT / 'libcspp.so')
     result = subprocess.run(
-        [*interpreter, str(ROOT / 'tests/crypto-envelope-memory.ss'),
+        [*interpreter, str(ROOT / 'tests/crypto/fixtures/crypto-envelope-memory.ss'),
          sys.argv[1]],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=30 * TIMEOUT_SCALE)
     assert result.returncode == 0 and not result.stdout and not result.stderr, (

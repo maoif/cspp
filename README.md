@@ -106,14 +106,15 @@ See [installation details](docs/build.md#install) for the installed layout.
 
 ## Test
 
-After building, run all tests or select individual suites:
+After building, run the default tests or select individual suites.
 
 ```sh
 make test
-make -C tests test TEST_FILES='vector.ss list.ss'
+make -C tests test vector.ss list.ss
+make list-tests
 ```
 
-Use `make test-non-net` for all registered non-network suites.
+Use `make test-non-net` for the default non-network suites and `make test-verbose` for full output.
 See [testing details](docs/build.md#tests) for optional features and regression fixtures.
 See [test and benchmark usage requirements](docs/test-and-benchmark.md) for controlling-thread
 APIs, assertions in worker threads and fibers, failure propagation, and measurement scope.

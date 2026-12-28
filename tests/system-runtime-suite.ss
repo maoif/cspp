@@ -2,10 +2,10 @@
         (cspp file)
         (cspp system))
 
-(define system-test-root (if (file-exists? "system-native-faults.ss") ".." "."))
+(define system-test-root (if (file-exists? "system/fixtures/system-native-faults.ss") ".." "."))
 (define system-test-launcher (string-append system-test-root "/cspp"))
 (define system-test-fault-script
-  (string-append "--script=" system-test-root "/tests/system-native-faults.ss"))
+  (string-append "--script=" system-test-root "/tests/system/fixtures/system-native-faults.ss"))
 (define system-test-strace?
   (= 0 (system "strace -qq -o /dev/null true >/dev/null 2>&1")))
 (define system-test-pidfd?
@@ -15,12 +15,12 @@
 
 (define-mat-fixture system-lookup-library file
   (lambda (fixture)
-    (mat-fixture-compile-c fixture "../src/cspp/c/system_lookup_fixture.c"
+    (mat-fixture-compile-c fixture "system/fixtures/system_lookup_fixture.c"
                            "system-lookup-fixture.so" #t #f '("-ldl"))))
 
 (define-mat-fixture system-allocation-library file
   (lambda (fixture)
-    (mat-fixture-compile-c fixture "../src/cspp/c/system_allocation_fixture.c"
+    (mat-fixture-compile-c fixture "system/fixtures/system_allocation_fixture.c"
                            "system-allocation-fixture.so" #t #f '("-ldl"))))
 
 ;; Keep the watchdog independent of the CSPP process operations under test.
@@ -28,7 +28,7 @@
   (lambda (fixture . modes)
     (let ([arguments
            (cons* system-test-launcher
-                  (string-append "--script=" system-test-root "/tests/system-runtime-runner.ss")
+                  (string-append "--script=" system-test-root "/tests/system/fixtures/system-runtime-runner.ss")
                   (or fixture "") modes)])
       (zero? (system (apply string-append "exec"
                        (map (lambda (argument) (string-append " " (mat-shell-quote argument)))

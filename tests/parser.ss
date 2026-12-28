@@ -8,8 +8,8 @@
         (cspp format wasm)
         (cspp format scheme))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (mat parser-external-tools
 
@@ -1038,7 +1038,7 @@
 
      )
 
-(include "parser-scheme-regressions.ss")
+(include "parser/fixtures/parser-scheme-regressions.ss")
 
 (mat parser-error-capture-contract
 

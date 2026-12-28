@@ -2,9 +2,9 @@
         (cspp file)
         (cspp net))
 
-(load "net-common.ss")
-(load "net-socket-fixture.ss")
-(load "net-ssh-common.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-socket-fixture.ss")
+(load "net/fixtures/net-ssh-common.ss")
 
 (define ssh-net-error-timeout?
   (lambda (thunk)

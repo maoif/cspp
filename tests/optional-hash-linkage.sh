@@ -12,6 +12,6 @@ for dependency in xxhash blake3; do
             exit 1
         fi
     fi
-    "$project_root/cspp" --script="$project_root/tests/optional-hash-libs.ss" \
+    "$project_root/cspp" --script="$project_root/tests/optional/fixtures/optional-hash-libs.ss" \
         "$dependency" "$expected"
 done

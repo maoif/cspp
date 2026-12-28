@@ -3,7 +3,7 @@
         (cspp format protobuf)
         (cspp net))
 
-(load "net-common.ss")
+(load "net/fixtures/net-common.ss")
 
 (define with-env
   (lambda (name value proc)

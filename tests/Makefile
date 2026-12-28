@@ -2,16 +2,17 @@
 .DEFAULT_GOAL := test
 ROOT_DIR := ..
 
-include test-fixtures.mk
 include test-files.mk
+include test-fixtures.mk
 
-ifneq ($(TEST_FIXTURES_LOCKED),1)
+ifeq ($(REQUESTED_GOAL),list-tests)
+# The shared listing recipe needs no build settings or fixture lock.
+else ifneq ($(TEST_FIXTURES_LOCKED),1)
 # Read the root build settings only after acquiring the fixture lock.
-TEST_GOAL := $(or $(MAKECMDGOALS),test)
-.PHONY: $(TEST_GOAL)
-$(TEST_GOAL):
+.PHONY: $(REQUESTED_GOAL)
+$(REQUESTED_GOAL):
 	+@$(lock-test-fixtures)
-	$(call run-locked-goal,$@)
+	$(run-locked-goals)
 else
 
 ROOT_OPTIONS_FILE := $(ROOT_DIR)/.cspp-build-options
@@ -35,15 +36,18 @@ TEST_COMPILER_SCRIPTS := ../tools/compile-test.ss ../tools/compiler-options.ss
 TEST_COMPILER_ARGUMENTS := 'o=$(BUILD_TEST_OPTIMIZE_LEVEL)' 'd=$(call root_option,d)'
 COVERAGE_ENABLED := $(if $(filter coverage,$(BUILD_VARIANT)),1,)
 
-NET_TEST_SUPPORT := net-common.ss net-ftp-common.ss net-ftp-server-process.ss net-ssh-common.ss \
-                    net-lws-fixture.ss net-socket-fixture.ss net-tls-fixture.ss
+NET_TEST_SUPPORT := $(addprefix net/fixtures/,net-common.ss net-ftp-common.ss \
+                    net-ftp-server-process.ss net-ssh-common.ss net-lws-fixture.ss \
+                    net-socket-fixture.ss net-tls-fixture.ss)
 
 OBJS_TEST := $(SRCS_TEST:.ss=.so)
-ifeq ($(MAKECMDGOALS),test-non-net)
+ifeq ($(REQUESTED_GOAL),test-non-net)
 TEST_OBJS := $(SRCS_NON_NET_TEST:.ss=.so)
 else
-TEST_OBJS := $(if $(strip $(TEST_FILES)),$(TEST_FILES:.ss=.so),$(OBJS_TEST))
+TEST_OBJS := $(if $(SELECTED_TESTS),$(SELECTED_TESTS:.ss=.so),$(OBJS_TEST))
 endif
+
+TEST_OUTPUT := $(if $(filter test-verbose test-http-error-soak,$(REQUESTED_GOAL)),verbose,quiet)
 
 HTTP_ERROR_SOAK_SECONDS ?= 300
 HTTP_ERROR_SOAK_TESTS := net-http net-lws-http2 net-lws-server
@@ -59,77 +63,80 @@ export MAT_FIXTURE_WEBSOCKETS_LIBS := $(RESOLVED_WEBSOCKETS_LIBS)
 export MAT_FIXTURE_OPENSSL_CFLAGS := $(RESOLVED_OPENSSL_CFLAGS)
 export MAT_FIXTURE_OPENSSL_LIBS := $(RESOLVED_OPENSSL_LIBS)
 
-mat.so: mat.sls test-timeout.ss ../cspp ../cspp.lib $(TEST_COMPILER_SCRIPTS)
-	@stdout=$@.build.stdout; stderr=$@.build.stderr; \
-	rm -f "$$stdout" "$$stderr"; \
-	printf '%s\n' "== compiling mat.sls =="; \
-	../cspp --script=../tools/compile-test.ss -- $(TEST_COMPILER_ARGUMENTS) -- mat.sls >"$$stdout" 2>"$$stderr"; \
-	status=$$?; \
-	if [ -s "$$stdout" ]; then cat "$$stdout"; fi; \
-	if [ -s "$$stderr" ]; then cat "$$stderr" >&2; fi; \
-	if [ $$status -ne 0 ]; then exit $$status; fi
+define compile-test
+stdout=$@.build.stdout; stderr=$@.build.stderr; \
+../cspp --script=../tools/compile-test.ss -- $(TEST_COMPILER_ARGUMENTS) -- \
+  $(1) >"$$stdout" 2>"$$stderr"; \
+status=$$?; \
+if [ $$status -ne 0 ] || [ "$(TEST_OUTPUT)" = verbose ]; then \
+  cat "$$stdout"; \
+  cat "$$stderr" >&2; \
+fi; \
+rm -f "$$stdout" "$$stderr"; \
+exit $$status
+endef
 
-$(OBJS_TEST) $(STRESS_TESTS:.ss=.so): %.so: %.ss mat.so $(NET_TEST_SUPPORT) ../cspp.lib \
+mat.so: mat.sls mat/fixtures/test-timeout.ss ../cspp ../cspp.lib $(TEST_COMPILER_SCRIPTS)
+	@$(if $(filter verbose,$(TEST_OUTPUT)),printf '%s\n' '== compiling mat.sls ==';) \
+	$(call compile-test,mat.sls)
+
+# Keep source prerequisites distinct from the .ss command-line pseudo-goals.
+$(OBJS_TEST) $(STRESS_TESTS:.ss=.so): %.so: ../tests/%.ss mat.so $(NET_TEST_SUPPORT) ../cspp.lib \
 	../cspp $(TEST_COMPILER_SCRIPTS)
-	@stdout=$@.build.stdout; stderr=$@.build.stderr; \
-	rm -f "$$stdout" "$$stderr"; \
-	../cspp --script=../tools/compile-test.ss -- $(TEST_COMPILER_ARGUMENTS) -- \
-	  "$(basename $@).ss" mat.so >"$$stdout" 2>"$$stderr"; \
-	status=$$?; \
-	if [ -s "$$stdout" ]; then cat "$$stdout"; fi; \
-	if [ -s "$$stderr" ]; then cat "$$stderr" >&2; fi; \
-	if [ $$status -ne 0 ]; then exit $$status; fi
+	@$(if $(filter quiet,$(TEST_OUTPUT)),printf '%s\n' 'compiling $(basename $(@F)).ss';) \
+	$(call compile-test,"$(basename $@).ss" mat.so)
 
-library-imports.so: library-foundation-process.ss
+library-imports.so: library/fixtures/library-foundation-process.ss
 
 digest.so: digest-process.py
 
-crypto-hardening.so: crypto-envelope-memory.py crypto-envelope-memory.ss
-crypto-hardening.so: crypto-thread-process.py crypto-thread-process.ss
-crypto-hardening.so: crypto-continuation-process.py crypto-continuation-process.ss
-crypto-hardening.so: crypto-input-process.py crypto-input-process.ss
+crypto-hardening.so: crypto-envelope-memory.py crypto/fixtures/crypto-envelope-memory.ss
+crypto-hardening.so: crypto-thread-process.py crypto/fixtures/crypto-thread-process.ss
+crypto-hardening.so: crypto-continuation-process.py crypto/fixtures/crypto-continuation-process.ss
+crypto-hardening.so: crypto-input-process.py crypto/fixtures/crypto-input-process.ss
 
 parser.so parser-csv.so parser-json5.so parser-xml.so parser-toml.so parser-elf.so \
-parser-wasm.so: parser-external-tools.ss
+parser-wasm.so: parser/fixtures/parser-external-tools.ss
 
 parser.so parser-csv.so parser-json5.so parser-xml.so parser-toml.so parser-wasm.so \
-parser-regressions.so parser-elf.so: parser-test-support.ss
+parser-regressions.so parser-elf.so: parser/fixtures/parser-test-support.ss
 
-parser.so: parser-scheme-regressions.ss
-parser-csv.so: parser-csv-regressions.ss
-parser-json5.so: parser-json5-regressions.ss
-parser-xml.so: parser-xml-regressions.ss
-parser-toml.so: parser-toml-regressions.ss
-parser-wasm.so: parser-wasm-regressions.ss
+parser.so: parser/fixtures/parser-scheme-regressions.ss
+parser-csv.so: parser/fixtures/parser-csv-regressions.ss
+parser-json5.so: parser/fixtures/parser-json5-regressions.ss
+parser-xml.so: parser/fixtures/parser-xml-regressions.ss
+parser-toml.so: parser/fixtures/parser-toml-regressions.ss
+parser-wasm.so: parser/fixtures/parser-wasm-regressions.ss
 
-parser-elf.so: parser-elf-regressions.ss $(wildcard data/elf-review/*.elf)
+parser-elf.so: parser/fixtures/parser-elf-regressions.ss $(wildcard data/elf-review/*.elf)
 
 parser-wasm.so: data/wasm-core3.wat data/wasm-core3.wasm
 
-system-runtime-suite.so: system-runtime.ss system-runtime-runner.ss
+system-runtime-suite.so: $(wildcard system/fixtures/system-runtime*.ss) \
+                         system/fixtures/system-native-faults.ss
 
-system-process.so: system-process-cleanup-probe.ss system-process-handoff.ss system-native-cleanup.ss \
-                   system-process-mutex.ss
+system-process.so: $(wildcard system/fixtures/system-process-*.ss) \
+                   system/fixtures/system-native-cleanup.ss system/fixtures/system-live-pipeline-stdout.ss
 
-system-user.so: system-user-thread.ss
+system-user.so: system/fixtures/system-user-thread.ss
 
-file.so: fswatcher-blocking-process.ss file-copytree-process.ss
+file.so: $(wildcard file/fixtures/*.ss)
 
-fiber.so: fiber-quantum-process.ss fiber-inherited-timer-process.ss
+fiber.so: fiber/fixtures/fiber-quantum-process.ss fiber/fixtures/fiber-inherited-timer-process.ss
 
-test.so: test-benchmark-close-error-process.ss
+test.so: mat/fixtures/test-benchmark-close-error-process.ss
 
-mat-fixtures.so: mat-requires-fixture.ss
+mat-fixtures.so: mat/fixtures/mat-requires-fixture.ss
 
-net-ftp.so: net-ftp-startup-process.ss
+net-ftp.so: net/fixtures/net-ftp-startup-process.ss
 
-.PHONY: test test-all test-non-net
+.PHONY: test test-verbose test-all test-non-net
 
 test-all: test
 
 .PHONY: test-release-package
 test-release-package:
-	@cd .. && ./cspp --script=tests/release-package.ss
+	@cd .. && ./cspp --script=tests/integration/release-package.ss
 
 define test-cleanup
 cleanup() {
@@ -174,10 +181,10 @@ run_suites() {
 }
 endef
 
-test test-non-net: mat.so $(TEST_OBJS) ../tools/run-test.ss ../tools/run-tests.ss
+test test-verbose test-non-net: mat.so $(TEST_OBJS) ../tools/run-test.ss ../tools/run-tests.ss
 	@$(prepare-test-run)
 	$(start-test-run)
-	run_suites "$(COVERAGE_ENABLED)" "$$workspace" $(TEST_OBJS)
+	run_suites "$(TEST_OUTPUT)" "$(COVERAGE_ENABLED)" "$$workspace" $(TEST_OBJS)
 
 .PHONY: test-http-error-soak
 test-http-error-soak: mat.so $(HTTP_ERROR_SOAK_OBJS) ../tools/run-test.ss ../tools/run-tests.ss
@@ -196,7 +203,7 @@ test-http-error-soak: mat.so $(HTTP_ERROR_SOAK_OBJS) ../tools/run-test.ss ../too
 	  for base in $(HTTP_ERROR_SOAK_TESTS); do \
 	    printf '%s\n' "== soak round $$round: $$base.so =="; \
 	    mkdir -- "$$workspace/suite" || exit 1; \
-	    run_suites "" "$$workspace/suite" "$$base.so" || exit 1; \
+	    run_suites "$(TEST_OUTPUT)" "" "$$workspace/suite" "$$base.so" || exit 1; \
 	    rm -rf -- "$$workspace/suite"; \
 	  done; \
 	  now=$$(date +%s); \
@@ -229,7 +236,7 @@ test-optional-library-build:
 .PHONY: test-optional-native
 test-optional-native:
 	@python3 ../tools/test-optional-native.py --sentinels
-	@../cspp --script=optional-library-runtime.ss
+	@../cspp --script=integration/optional-library-runtime.ss
 
 .PHONY: test-lws-runtime-lock
 test-lws-runtime-lock:

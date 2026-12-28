@@ -3,7 +3,7 @@
         (cspp system process)
         (cspp system signal))
 
-;; Run from tests/ with a temporary directory and the compiled test objects.
+;; Run from tests/ with an output mode, a coverage flag, a temporary directory, and test objects.
 (define-record-type test-job
   (fields name network? output-prefix (mutable process)))
 
@@ -21,7 +21,7 @@
     (let* ([prefix (test-job-output-prefix job)]
            [name (test-job-name job)]
            [arguments (if coverage-inputs
-                          (cons* "--script=coverage-init.ss" name
+                          (cons* "--script=mat/fixtures/coverage-init.ss" name
                                  (string-append prefix ".covout") coverage-inputs)
                           (list "--script=../tools/run-test.ss" name))])
       (process-spawn "/bin/sh"
@@ -40,20 +40,23 @@
 (define (output-prefix workspace index)
   (path-build workspace (number->string index)))
 
-(define (report-job job stdout stderr)
-  (let ([name (test-job-name job)]
-        [prefix (test-job-output-prefix job)]
-        [status (process-status (test-job-process job))])
-    (printf "== finished ~a ==\n" name)
-    (flush-output-port (current-output-port))
-    (print-log (string-append prefix ".stdout") stdout)
-    (print-log (string-append prefix ".stderr") stderr)
-    (let ([kind (process-exit-status-kind status)]
-          [code (process-exit-status-code status)])
-      ;; A supervisor returns 0 or 1 after reaping its children.
-      (unless (and (eq? kind 'exit) (memv code '(0 1)))
-        (error 'run-tests "suite supervisor failed" name kind code))
-      (not (zero? code)))))
+(define (report-job job verbose? stdout stderr)
+  (let* ([name (test-job-name job)]
+         [prefix (test-job-output-prefix job)]
+         [status (process-status (test-job-process job))]
+         [kind (process-exit-status-kind status)]
+         [code (process-exit-status-code status)]
+         [failed? (not (process-exit-success? status))])
+    (when verbose?
+      (printf "== finished ~a ==\n" name)
+      (flush-output-port (current-output-port)))
+    (when (or verbose? failed?)
+      (print-log (string-append prefix ".stdout") stdout)
+      (print-log (string-append prefix ".stderr") stderr))
+    ;; A supervisor returns 0 or 1 after reaping its children.
+    (unless (and (eq? kind 'exit) (memv code '(0 1)))
+      (error 'run-tests "suite supervisor failed" name kind code))
+    failed?))
 
 (define native-prctl
   (foreign-procedure "prctl" (int unsigned-long unsigned-long unsigned-long unsigned-long) int))
@@ -93,7 +96,7 @@
           1))))
 
 (define run-tests
-  (lambda (jobs coverage-inputs workers stdout stderr)
+  (lambda (jobs coverage-inputs workers verbose? stdout stderr)
     (define (start-ready pending running)
       (let loop ([pending pending] [running running] [slots (- workers (length running))])
         (cond
@@ -108,6 +111,9 @@
                          running)
                  (values pending running)
                  (begin
+                   (let ([name (test-job-name job)])
+                     (printf "testing ~a.ss~%" (substring name 0 (- (string-length name) 3))))
+                   (flush-output-port (current-output-port))
                    (test-job-process-set! job (spawn-test job coverage-inputs))
                    (loop (cdr pending) (cons job running) (- slots 1)))))])))
     (let loop ([pending jobs] [running '()] [failed? #f])
@@ -119,7 +125,7 @@
                            running)])
             (when (null? completed) (sleep-milliseconds 10))
             (loop pending active
-              (fold-left (lambda (failed? job) (or (report-job job stdout stderr) failed?))
+              (fold-left (lambda (failed? job) (or (report-job job verbose? stdout stderr) failed?))
                 failed? completed)))))))
 
 (define run-coverage-report
@@ -130,14 +136,15 @@
       (process-exit-success?
         (process-wait
           (process-spawn "../cspp"
-            (cons* "--script=coverage-report.ss" (number->string (length coverage-inputs))
+            (cons* "--script=mat/fixtures/coverage-report.ss" (number->string (length coverage-inputs))
                    (path-build workspace "coverage.covout")
                    (append coverage-inputs outputs))
             '()))))))
 
 (define main
-  (lambda (coverage workspace . tests)
+  (lambda (mode coverage workspace . tests)
     (let* ([workers (worker-count)]
+           [verbose? (string=? mode "verbose")]
            [coverage? (string=? coverage "1")]
            [coverage-inputs
             (and coverage?
@@ -152,7 +159,7 @@
             (call-with-port (standard-output-port)
               (lambda (stdout)
                 (call-with-port (standard-error-port)
-                  (lambda (stderr) (run-tests jobs coverage-inputs workers stdout stderr)))))]
+                  (lambda (stderr) (run-tests jobs coverage-inputs workers verbose? stdout stderr)))))]
            [report-failed? (and coverage? (not (run-coverage-report workspace coverage-inputs jobs)))])
       (if (or failed? report-failed?) 1 0))))
 

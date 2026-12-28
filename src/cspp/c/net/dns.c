@@ -1,6 +1,6 @@
 #include "../build-config.h"
-#include "../cares_loader.h"
-#include "../common.h"
+#include "cares_loader.h"
+#include "../common/common.h"
 
 #if CSPP_WITH_CARES
 #include <ares.h>

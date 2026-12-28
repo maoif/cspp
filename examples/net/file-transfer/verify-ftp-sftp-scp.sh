@@ -14,7 +14,7 @@ transfer_mib=${CSPP_TRANSFER_MIB:-16}
 dd if=/dev/zero of="$source_file" bs=1048576 count="$transfer_mib" status=none
 
 # These suites start and stop isolated FTP/FTPS and sshd-backed SFTP/SCP fixtures.
-(cd "$project_root/tests" && make test TEST_FILES='net-transfer.ss net-ftp.ss net-sftp.ss net-scp.ss')
+(cd "$project_root/tests" && make test net-transfer.ss net-ftp.ss net-sftp.ss net-scp.ss)
 
 actual=$(
   cd "$project_root/tests"

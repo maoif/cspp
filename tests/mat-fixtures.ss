@@ -1,7 +1,7 @@
 (import (cspp))
 
 (mat mat-fixture-optional-requirements
-  (begin (load "mat-requires-fixture.ss") #t))
+  (begin (load "mat/fixtures/mat-requires-fixture.ss") #t))
 
 (define fixture-events '())
 

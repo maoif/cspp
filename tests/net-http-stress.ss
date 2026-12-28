@@ -1,7 +1,7 @@
 (import (cspp)
         (cspp path)
         (cspp net))
-(load "net-lws-fixture.ss")
+(load "net/fixtures/net-lws-fixture.ss")
 (mat net-http2-live-multiplexed-stress
  (mat-requires (websockets)
    (call-with-h2-fixture 8 (lambda (port command)

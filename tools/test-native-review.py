@@ -113,7 +113,7 @@ def direct_calls():
     assert 'defined(LWS_ROLE_H2)' in source
     for filename in ['ftp.c', 'grpc.c', 'websocket.c']:
         assert not re.search(r'typedef[^;]+\(\*\w+_fn\)', (ROOT / 'src/cspp/c/net' / filename).read_text())
-    assert not re.search(r'typedef[^;]+\(\*\w+_fn\)', (ROOT / 'src/cspp/c/zlib_loader.c').read_text())
+    assert not re.search(r'typedef[^;]+\(\*\w+_fn\)', (ROOT / 'src/cspp/c/zlib/zlib_loader.c').read_text())
 
 
 if __name__ == '__main__':

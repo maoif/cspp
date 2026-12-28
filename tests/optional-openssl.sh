@@ -7,4 +7,4 @@ if grep -q '^#define CSPP_WITH_OPENSSL 0$' "$project_root/src/cspp/c/build-confi
         exit 1
     fi
 fi
-exec "$project_root/cspp" --script="$project_root/tests/optional-library-runtime.ss"
+exec "$project_root/cspp" --script="$project_root/tests/integration/optional-library-runtime.ss"

@@ -205,25 +205,30 @@ make test-non-net
 
 This selects the existing test suite with all `net-*.ss` files excluded.
 
-In `tests/`, run all tests or select individual test source files:
+Use either directory to list the registered suites and select them in order.
 
 ```sh
-make test
-make test TEST_FILES='vector.ss list.ss'
-make test TEST_FILES='net-http.ss net-lws-http2.ss net-lws-server.ss'
+make list-tests
+make test vector.ss list.ss
+make test-verbose net-http.ss net-lws-http2.ss net-lws-server.ss
 ```
 
-Each Make invocation accepts at most one target. `TEST_FILES` accepts registered test suites.
+Each Make invocation accepts one command target. The `test` and `test-verbose`
+targets also accept registered suite names as arguments. With no suite names,
+both run the default suites. Opt-in suites such as `fiber-stress.ss` require
+an explicit selection.
 
 Non-network test suites run with up to four workers by default. Set `TEST_JOBS` to a positive
 integer to change the limit, such as `make test TEST_JOBS=1` for serial execution. Each
 `net-*.ss` suite runs alone and its helpers are reaped before another suite starts.
-The runner prints each suite's output as it finishes.
+Both modes print `testing <suite>.ss` when a suite starts. Quiet mode also prints
+`compiling <suite>.ss` when a suite is compiled and replays diagnostics for failures.
+Verbose mode prints a completion marker and the full output from each suite as it finishes.
 Build, test, and cleanup commands share a `flock` lock across worktrees that share `/tmp`.
 Native and QEMU jobs in GitHub Actions both use four workers by default and honor the
 `TEST_JOBS` repository variable.
 
-Both test entry points use the saved profile and native feature settings. Clauses that require
+Both test entry points use the saved profile and native feature settings. In verbose mode, clauses that require
 disabled libraries report `Skipped mat ...` individually. Other clauses and disabled-API error
 checks continue to run. Run the build and direct-link regression fixtures with
 `make -C tests test-optional-library-build`.

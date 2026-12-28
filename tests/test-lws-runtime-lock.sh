@@ -17,9 +17,9 @@ if [ "$(sed -n 's/^#define CSPP_WITH_OPENSSL //p' src/cspp/c/build-config.h)" = 
 fi
 ${CC:-cc} ${CPPFLAGS:-} ${LWS_CFLAGS:-} -pthread -Wall -Wextra -O2 \
   -ffunction-sections -fdata-sections -I "$CHEZ_INCLUDE_DIR" \
-  tests/lws-log-init.c src/cspp/c/net/lws_loader.c src/cspp/c/net/lws_http.c \
-  src/cspp/c/net/websocket.c $tls_source src/cspp/c/optional_library.c \
-  src/cspp/c/system_environment.c \
+  tests/net/fixtures/lws-log-init.c src/cspp/c/net/lws_loader.c src/cspp/c/net/lws_http.c \
+  src/cspp/c/net/websocket.c $tls_source src/cspp/c/common/optional_library.c \
+  src/cspp/c/system/system_environment.c \
   -Wl,--gc-sections -Wl,--wrap=lws_set_log_level -Wl,--wrap=lws_create_context \
   ${LDFLAGS:-} ${LWS_LIBS:-} -o "$task_directory/log-init"
 for ordering in http-first websocket-first concurrent; do
@@ -41,7 +41,7 @@ for feature in none LWS_WITH_TLS_JIT_TRUST LWS_WITH_SYS_ASYNC_DNS \
     -o "$task_directory/loader.o"
   ${CC:-cc} ${CPPFLAGS:-} ${LWS_CFLAGS:-} -pthread -Wall -Wextra -O2 \
     -ffunction-sections -fdata-sections -I "$CHEZ_INCLUDE_DIR" \
-    tests/lws-runtime-lock.c src/cspp/c/net/lws_http.c "$task_directory/loader.o" \
+    tests/net/fixtures/lws-runtime-lock.c src/cspp/c/net/lws_http.c "$task_directory/loader.o" \
     -Wl,--gc-sections ${LDFLAGS:-} ${LWS_LIBS:-} -o "$task_directory/check"
   expected=0
   if [ "$feature" != none ] && \

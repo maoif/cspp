@@ -12,8 +12,8 @@
         (cspp format wasm text-instructions)
         (cspp format wasm text))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (mat parser-wasm-record-writers
 
@@ -4595,4 +4595,4 @@
 
      )
 
-(include "parser-wasm-regressions.ss")
+(include "parser/fixtures/parser-wasm-regressions.ss")

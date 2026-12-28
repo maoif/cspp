@@ -2,9 +2,9 @@
         (cspp concurrency)
         (cspp net))
 
-(load "net-common.ss")
-(load "net-socket-fixture.ss")
-(load "net-tls-fixture.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-socket-fixture.ss")
+(load "net/fixtures/net-tls-fixture.ss")
 
 (define websocket-test-monotonic-ms
   (lambda ()

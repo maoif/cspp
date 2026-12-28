@@ -15,7 +15,7 @@ for mode in sys.argv[1:] or ['sha256', 'blake3', 'hmac', 'buffered', 'cipher', '
     # Four state types create over 600 workers; emulation can exceed 30 seconds.
     timeout = (90 if mode == 'state-lifetimes' else 30) * TIMEOUT_SCALE
     result = subprocess.run(
-        [str(ROOT / 'cspp'), '--script=' + str(ROOT / 'tests/crypto-thread-process.ss'), mode],
+        [str(ROOT / 'cspp'), '--script=' + str(ROOT / 'tests/crypto/fixtures/crypto-thread-process.ss'), mode],
         cwd=ROOT, capture_output=True, text=True, timeout=timeout)
     assert result.returncode == 0 and not result.stdout and not result.stderr, (
         mode, result.returncode, result.stdout, result.stderr)

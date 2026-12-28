@@ -4,9 +4,9 @@
         (cspp concurrency fiber)
         (cspp net operation))
 
-(load "net-common.ss")
-(load "net-tls-fixture.ss")
-(load "net-lws-fixture.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-tls-fixture.ss")
+(load "net/fixtures/net-lws-fixture.ss")
 
 (mat net-operation-fiber-event-completes
      (eq? 'done

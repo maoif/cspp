@@ -2,8 +2,8 @@
 #if CSPP_WITH_IDN2
 #include <idn2.h>
 #endif
-#include "../common.h"
-#include "../idn2_loader.h"
+#include "../common/common.h"
+#include "idn2_loader.h"
 
 #include <string.h>
 

@@ -57,10 +57,10 @@ assert_contains "$result" 'CURL=0'
 assert_contains "$result" 'CFLAGS='
 assert_contains "$result" 'LIBS='
 assert_contains "$result" 'src/cspp/c/net/ftp_unavailable.c'
-assert_contains "$result" 'src/cspp/c/uuid_unavailable.c'
-assert_contains "$result" 'src/cspp/c/hash_unavailable.c'
-assert_contains "$result" 'src/cspp/c/zlib_unavailable.c'
-assert_contains "$result" 'src/cspp/c/crypto_unavailable.c'
+assert_contains "$result" 'src/cspp/c/uuid/uuid_unavailable.c'
+assert_contains "$result" 'src/cspp/c/hash/hash_unavailable.c'
+assert_contains "$result" 'src/cspp/c/zlib/zlib_unavailable.c'
+assert_contains "$result" 'src/cspp/c/crypto/crypto_unavailable.c'
 assert_contains "$result" 'src/cspp/c/net/tls_unavailable.c'
 
 # Supplied flags must enable a dependency without pkg-config, using an actual linker.
@@ -264,8 +264,8 @@ ${CC:-cc} -x c -fsyntax-only -include "$root/src/cspp/c/build-config.h" /dev/nul
 
 # Disabled dependencies must not appear on the actual native linker command.
 # The native implementation tasks provide these fallbacks after configuration is ready.
-result=$(run_make -n -o src/cspp/c/zlib_unavailable.c -o src/cspp/c/uuid_unavailable.c \
-    -o src/cspp/c/hash_unavailable.c -o src/cspp/c/crypto_unavailable.c \
+result=$(run_make -n -o src/cspp/c/zlib/zlib_unavailable.c -o src/cspp/c/uuid/uuid_unavailable.c \
+    -o src/cspp/c/hash/hash_unavailable.c -o src/cspp/c/crypto/crypto_unavailable.c \
     -o src/cspp/c/net/tls_unavailable.c libcspp.so)
 if printf '%s\n' "$result" | grep -E -- '-l(uuid|curl|cares|grpc|idn2|ssh|websockets|z|ssl|crypto|xxhash|blake3)( |$)' >/dev/null; then
     printf '%s\n' 'disabled dependency appeared on native link command' >&2

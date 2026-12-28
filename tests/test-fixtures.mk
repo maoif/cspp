@@ -1,10 +1,7 @@
 make-short-flags = $(firstword -$(MAKEFLAGS))
 
-ifneq ($(word 2,$(MAKECMDGOALS)),)
-$(error specify only one Make target per invocation)
-endif
-
-run-locked-goal = exec $(MAKE) --no-print-directory TEST_FIXTURES_LOCKED=1 -- '$(subst ','"'"',$(1))'
+run-locked-goals = exec $(MAKE) --no-print-directory TEST_FIXTURES_LOCKED=1 -- \
+  '$(subst ','"'"',$(REQUESTED_GOAL))' $(SELECTED_TESTS)
 
 # Submakes inherit the open lock descriptor from the recipe that acquired it.
 ifeq ($(TEST_FIXTURES_LOCKED),1)

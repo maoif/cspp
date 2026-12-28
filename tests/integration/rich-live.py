@@ -734,7 +734,7 @@ def main():
         )
         for name, source in cases:
             probe = Path(directory) / (name + ".ss")
-            probe.write_text('(load "cspp.lib")\n(load "tests/test-timeout.ss")\n' + source)
+            probe.write_text('(load "cspp.lib")\n(load "tests/mat/fixtures/test-timeout.ss")\n' + source)
             # Loading and compiling each probe under QEMU can take most of the budget.
             result = subprocess.run([str(SCHEME), "--script", str(probe)],
                                     cwd=ROOT, capture_output=True, timeout=10 * TIMEOUT_SCALE)

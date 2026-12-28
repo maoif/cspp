@@ -4,8 +4,8 @@
         (cspp system)
         (cspp format xml))
 
-(include "parser-external-tools.ss")
-(include "parser-test-support.ss")
+(include "parser/fixtures/parser-external-tools.ss")
+(include "parser/fixtures/parser-test-support.ss")
 
 (define xml-child-elements
   (lambda (element)
@@ -258,4 +258,4 @@
 
      )
 
-(include "parser-xml-regressions.ss")
+(include "parser/fixtures/parser-xml-regressions.ss")

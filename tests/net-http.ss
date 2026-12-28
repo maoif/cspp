@@ -9,8 +9,8 @@
         (cspp net private http)
         (cspp net private lws-ffi))
 
-(load "net-common.ss")
-(load "net-socket-fixture.ss")
+(load "net/fixtures/net-common.ss")
+(load "net/fixtures/net-socket-fixture.ss")
 
 (define lws-http-available?
   (let ([status (lws-status)])
